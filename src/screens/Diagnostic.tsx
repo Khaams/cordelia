@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { measureRoundTrip } from '../audio/calibrate.ts';
 import { engine } from '../audio/engine.ts';
 import { saveSettings, useData } from '../data/store.ts';
 import { noteName } from '../music/theory.ts';
 import { Icon } from '../ui/Icon.tsx';
-import { isIpad, isStandalone, useEngine, useRaf, useWakeLock } from '../ui/hooks.ts';
+import { RoomCheck } from '../ui/RoomCheck.tsx';
+import { isIpad, isStandalone, useEngine, useObservation, useRaf, useWakeLock } from '../ui/hooks.ts';
 
 interface Check { name: string; value: string; ok: boolean | null }
 
@@ -15,7 +16,11 @@ export function Diagnostic({ onClose }: { onClose: () => void }) {
   const wake = useWakeLock(true);
   const [storage, setStorage] = useState<{ persisted: boolean; usage: number } | null>(null);
   const [offline, setOffline] = useState<'actif' | 'absent' | null>(null);
-  const [live, setLive] = useState({ db: -90, gate: -60, cpu: 0, note: '', rate: 0 });
+  const [live, setLive] = useState({ db: -90, gate: -60, cpu: 0, note: '', rate: 0, voice: 0, other: 0 });
+  const [room, setRoom] = useState<string[]>([]);
+  const [seen, setSeen] = useState({ valid: 0, uncertain: 0, contaminated: 0, 'non-instrumental': 0, silence: 0 });
+  const onRoom = useCallback((lines: string[]) => setRoom(lines), []);
+  useObservation((e) => { const v = e.observation?.validity ?? 'valid'; setSeen((s) => ({ ...s, [v]: s[v] + 1 })); });
   const [calibration, setCalibration] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -41,8 +46,8 @@ export function Diagnostic({ onClose }: { onClose: () => void }) {
   }, []);
   useRaf((t) => {
     if (Math.floor(t / 120) === Math.floor((t - 17) / 120)) return;
-    const { frame, cpuMs } = engine.latest;
-    if (frame) setLive((l) => ({ ...l, db: frame.db, gate: frame.gateDb, cpu: cpuMs, note: frame.clarity > 0.9 && frame.db > frame.gateDb ? noteName(frame.midi, settings.notation) : '' }));
+    const { frame, cpuMs, ambience } = engine.latest;
+    if (frame) setLive((l) => ({ ...l, db: frame.db, gate: frame.gateDb, cpu: cpuMs, voice: ambience.voice, other: ambience.other, note: frame.clarity > 0.9 && frame.db > frame.gateDb ? noteName(frame.midi, settings.notation) : '' }));
   });
 
   const ctx = engine.context;
@@ -64,6 +69,8 @@ export function Diagnostic({ onClose }: { onClose: () => void }) {
       navigator.userAgent,
       `iPad : ${isIpad() ? 'oui' : 'non'}, écran ${window.innerWidth} x ${window.innerHeight} @${window.devicePixelRatio}`,
       ...checks.map((c) => `${c.ok === null ? '[ ? ]' : c.ok ? '[ ok ]' : '[ !! ]'} ${c.name} : ${c.value}`),
+      `Écoute : ${settings.sensitivity}. Depuis l’ouverture : ${Object.entries(seen).map(([k, n]) => `${k} ${n}`).join(', ')}`,
+      ...(room.length ? ['--- écoute selon la pièce ---', ...room] : []),
       '--- journal ---',
       ...engine.log,
     ].join('\n');
@@ -101,9 +108,15 @@ export function Diagnostic({ onClose }: { onClose: () => void }) {
           {mic === 'on' ? (
             <>
               <div className="level"><i style={{ transform: `scaleX(${at(live.db)})` }} /><em style={{ left: `${at(live.gate) * 100}%` }} /></div>
-              <p className="goal">{live.db.toFixed(0)} dB, seuil {live.gate.toFixed(0)} dB, note : {live.note || 'aucune'}</p>
+              <p className="goal">{live.db.toFixed(0)} dB, seuil {live.gate.toFixed(0)} dB, note : {live.note || 'aucune'}. Voix à côté : {Math.round(live.voice * 100)} sur 100, autre son : {Math.round(live.other * 100)} sur 100.</p>
+              <p className="goal">Depuis l’ouverture : {seen.valid} notes de guitare, {seen.uncertain + seen.contaminated} douteuses, {seen['non-instrumental']} sons écartés.</p>
             </>
           ) : <button className="primary" onClick={() => void engine.startMic()}>Activer le micro</button>}
+        </section>
+        <section>
+          <h2>Régler l’écoute selon la pièce</h2>
+          <p className="goal">Facultatif. Mesure le bruit ambiant et quelques notes de ta guitare, puis conseille un niveau d’exigence. Aucun son n’est enregistré.</p>
+          <RoomCheck onReport={onRoom} />
         </section>
         <section>
           <h2>Calibrer la latence</h2>
