@@ -1,7 +1,7 @@
 {
   "name": "cordelia",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0-alpha.1",
   "description": "PWA gratuite et hors connexion pour apprendre la guitare sur iPad",
   "license": "MIT",
   "type": "module",

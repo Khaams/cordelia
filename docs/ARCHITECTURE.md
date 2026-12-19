@@ -1,5 +1,7 @@
 # Architecture
 
+Ce document décrit la version 1. Les couches ajoutées ensuite (validation acoustique, journal, révisions) sont dans [v2/ARCHITECTURE.md](v2/ARCHITECTURE.md).
+
 ```
 micro ─ getUserMedia (sans annulation d'écho, réduction de bruit ni gain automatique)
   └─ AudioWorklet  public/capture-worklet.js   blocs de 512 échantillons, datés sur l'horloge audio
