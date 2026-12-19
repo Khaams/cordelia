@@ -3,7 +3,7 @@
 Trois niveaux de preuve, du plus faible au plus fort :
 
 - **PC** : Chromium ou WebKit de Playwright sous Windows, détection mesurée dans Node.
-- **WebKit Apple** : WebKit sous macOS et Safari sur simulateur d'iPad, lancés par GitHub à chaque envoi.
+- **WebKit Apple** : WebKit de Playwright sous macOS 26, avec Web Audio, lancé par GitHub à chaque envoi. Le site n'est publié que si ces tests passent.
 - **iPad** : un appareil physique. **Rien n'a encore été essayé à ce niveau.**
 
 Le WebKit de Playwright pour Windows est compilé sans Web Audio : les tests audio y sont ignorés, et non réussis.
@@ -13,20 +13,22 @@ Le WebKit de Playwright pour Windows est compilé sans Web Audio : les tests aud
 | Point | PC | WebKit Apple |
 |---|---|---|
 | Détection sur de vrais enregistrements de guitare | Oui, [mesures](TESTS-AUDIO.md) | Même code, non remesuré |
-| Accordeur, de la page à l'affichage des cents | Chromium | À compléter |
-| Leçon, chasse aux notes, tablature en tempo | Chromium | À compléter |
-| Première note entendue dès l'ouverture du micro | Chromium | À compléter |
-| Calibrage de la latence | Chromium, retard simulé | À compléter |
-| Reprise après coupure du micro, micro refusé | Chromium, coupure simulée | À compléter |
-| Micro fermé en quittant l'exercice | Chromium | À compléter |
-| Traitements de voix coupés à l'ouverture du micro | Chromium | À compléter |
-| Rechargement sans connexion | Chromium et WebKit | À compléter |
-| Progression conservée, export et import | Chromium et WebKit | À compléter |
-| Portrait, paysage et cibles tactiles | Chromium et WebKit | À compléter |
-| Aucune requête vers un autre site | Chromium et WebKit | À compléter |
+| Accordeur, de la page à l'affichage des cents | Chromium | Oui |
+| Leçon, chasse aux notes, tablature en tempo | Chromium | Oui |
+| Première note entendue dès l'ouverture du micro | Chromium | Oui |
+| Calibrage de la latence | Chromium, retard simulé | Oui, retard simulé |
+| Reprise après coupure du micro, micro refusé | Chromium, coupure simulée | Oui, coupure simulée |
+| Micro fermé en quittant l'exercice | Chromium | Oui |
+| Traitements de voix coupés à l'ouverture du micro | Chromium | Non testé |
+| Rechargement sans connexion | Chromium et WebKit | Oui |
+| Progression conservée, export et import | Chromium et WebKit | Oui |
+| Portrait, paysage et cibles tactiles | Chromium et WebKit | Oui |
+| Aucune requête vers un autre site | Chromium et WebKit | Oui |
 
 Dans ces tests, une guitare virtuelle remplace le micro : un vrai flux audio passe par le code de production,
 mais ni la capsule, ni la pièce, ni le haut-parleur ne sont testés.
+
+Les suites Chromium et WebKit passent aussi sur le site publié, en HTTPS.
 
 ## À essayer sur l'iPad
 

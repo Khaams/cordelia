@@ -43,8 +43,9 @@ Avec 24 dB de moins, sur les joueurs de réglage, les notes ≥ 250 ms restent j
 Ces délais ne comptent ni l'entrée ni la sortie audio de l'appareil. Ils retardent l'affichage, pas le jugement du rythme :
 l'attaque est datée sur l'horloge audio, à quelques millisecondes près, puis corrigée de l'aller-retour mesuré au calibrage.
 
-Le calibrage joue des clics dans le haut-parleur et les réentend par le micro. Dans Chromium, avec un retard imposé de 90 ms,
-il mesure 116 ms ; l'écart de 26 ms correspond à la latence propre au montage du test.
+Le calibrage joue des clics dans le haut-parleur et les réentend par le micro. Avec un retard imposé de 90 ms,
+il mesure 108 à 116 ms dans Chromium sous Windows et 146 ms dans WebKit sous macOS. L'écart s'ajoute au retard imposé : c'est
+probablement la latence propre au navigateur et au montage, que le calibrage doit justement compter.
 
 ## Signaux synthétiques (`tests/unit/detection.test.ts`)
 

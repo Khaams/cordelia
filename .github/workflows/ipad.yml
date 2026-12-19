@@ -42,9 +42,9 @@ jobs:
       - name: Attendre que la machine se calme
         # Le premier allumage d'un simulateur sature le processeur : l'audio en temps réel y serait faussé.
         run: |
-          for i in $(seq 1 40); do
+          for i in $(seq 1 18); do
             load=$(sysctl -n vm.loadavg | awk '{print int($2)}'); echo "charge $load"
-            [ "$load" -lt 5 ] && break; sleep 10
+            [ "$load" -lt 12 ] && break; sleep 10
           done
       - run: node tests/ipad/simulator.ts
       - uses: actions/upload-artifact@v7

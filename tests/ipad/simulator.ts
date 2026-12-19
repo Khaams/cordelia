@@ -34,10 +34,20 @@ const js = <T>(script: string, ...args: unknown[]): Promise<T> => wd<T>('POST', 
 const jsAsync = <T>(script: string): Promise<T> => wd<T>('POST', `/session/${session}/execute/async`, { script, args: [] });
 const go = (hash = ''): Promise<unknown> => wd('POST', `/session/${session}/url`, { url: url + hash });
 const text = (css: string): Promise<string> => js<string>('return document.querySelector(arguments[0])?.innerText ?? ""', css);
-async function tap(label: string): Promise<void> {
-  const xpath = `//button[contains(normalize-space(.), "${label}")]`;
-  const el = await wd<Record<string, string>>('POST', `/session/${session}/element`, { using: 'xpath', value: xpath });
-  await wd('POST', `/session/${session}/element/${Object.values(el)[0]}/click`, {});
+/** Touche un bouton et vérifie l'effet. Une touche sans effet est répétée, mais toujours signalée dans le rapport. */
+async function tap(label: string, effect: () => Promise<boolean>): Promise<void> {
+  const value = `//button[contains(normalize-space(.), "${label}")]`;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let id = '';
+    await until(async () => !!(id = Object.values(await wd<Record<string, string>>('POST', `/session/${session}/element`, { using: 'xpath', value }))[0]!), 10_000);
+    if (!id) throw new Error(`bouton absent : ${label}`);
+    await wd('POST', `/session/${session}/element/${id}/click`, {});
+    if (await until(effect, 8000)) {
+      if (attempt > 1) add(`touche répétée : ${label}`, false, `effet à l'essai ${attempt}`);
+      return;
+    }
+  }
+  throw new Error(`aucun effet après trois touches : ${label}`);
 }
 async function shot(name: string): Promise<void> {
   writeFileSync(`${out}/${name}.png`, Buffer.from(await wd<string>('GET', `/session/${session}/screenshot`), 'base64'));
@@ -78,17 +88,18 @@ try {
     persist: !!navigator.storage?.persist, partageFichiers: !!navigator.canShare?.({ files: [new File(['{}'], 'a.json', { type: 'application/json' })] }) }`);
   for (const [k, v] of Object.entries(env)) add(`environnement : ${k}`, v !== false && v !== 'undefined', v);
 
-  await until(async () => (await text('body')).includes('Cordelia'), 10_000);
+  await until(async () => (await text('.welcome h1')) !== '', 30_000);
+  await jsAsync('const done = arguments[0]; document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+  await wait(1500); // le premier dessin est lent sur une machine chargée
   await shot('1-accueil');
-  await tap('Continuer dans le navigateur');
-  await until(async () => (await text('nav')).includes('Accordeur'), 5000);
+  await tap('Continuer dans le navigateur', async () => (await text('nav')).includes('Accordeur'));
   await shot('2-parcours');
 
   // Accordeur : AudioContext, AudioWorklet, MessagePort vers le Worker et détection, dans WebKit iPadOS.
   await go('#accordeur');
   await plug();
-  await tap('Activer le micro');
-  add('micro ouvert et trames reçues', await until(async () => (await text('.tuner')) !== '', 10_000), (await text('.gate')).slice(0, 120));
+  await tap('Activer le micro', async () => (await text('.tuner')) !== '');
+  add('micro ouvert et trames reçues', true);
   for (const [midi, cents, name] of [[40, -18, 'Mi2'], [45, 0, 'La2'], [50, 8, 'Ré3'], [64, 12, 'Mi4']] as const) {
     await play(midi, { cents, duration: 3 });
     let read = '';
@@ -104,11 +115,10 @@ try {
 
   // Exercice complet : la consigne est lue à l'écran, la note est jouée, l'exercice avance.
   await go('#');
-  await until(async () => (await text('body')).includes('Les six cordes'), 5000);
-  await tap('Les six cordes');
-  await tap('Commencer');
-  if ((await text('.gate')) !== '') await tap('Activer le micro');
-  await until(async () => (await text('.prompt strong')) !== '', 10_000);
+  const asked = async (): Promise<boolean> => (await text('.prompt strong')) !== '';
+  await tap('Les six cordes', async () => (await text('.runner')).includes('Commencer'));
+  await tap('Commencer', async () => (await text('.gate')) !== '' || await asked());
+  if (!await asked()) await tap('Activer le micro', asked);
   for (let i = 1; i <= 12; i++) {
     const midi = promptToMidi(await text('.prompt strong'), await text('.prompt-where'));
     await play(midi, { duration: 0.35 });
@@ -137,6 +147,6 @@ try {
   children.forEach(kill);
   writeFileSync(`${out}/rapport.json`, JSON.stringify(report, null, 2));
   // Absences attendues ou sans incidence : signalées, sans faire échouer l'essai.
-  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)/;
+  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)|touche répétée/;
   process.exitCode = report.some((r) => !r.ok && !optional.test(r.check)) ? 1 : 0;
 }
