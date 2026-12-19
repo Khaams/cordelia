@@ -22,6 +22,7 @@ Le WebKit de Playwright pour Windows est compilé sans Web Audio : les tests aud
 | Traitements de voix coupés à l'ouverture du micro | Chromium | Non testé |
 | Rechargement sans connexion | Chromium et WebKit | Oui |
 | Progression conservée, export et import | Chromium et WebKit | Oui |
+| Mise à jour proposée sans être imposée, progression gardée | Chromium et WebKit | Oui |
 | Portrait, paysage et cibles tactiles | Chromium et WebKit | Oui |
 | Aucune requête vers un autre site | Chromium et WebKit | Oui |
 

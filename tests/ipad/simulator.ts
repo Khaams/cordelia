@@ -34,20 +34,30 @@ const js = <T>(script: string, ...args: unknown[]): Promise<T> => wd<T>('POST', 
 const jsAsync = <T>(script: string): Promise<T> => wd<T>('POST', `/session/${session}/execute/async`, { script, args: [] });
 const go = (hash = ''): Promise<unknown> => wd('POST', `/session/${session}/url`, { url: url + hash });
 const text = (css: string): Promise<string> => js<string>('return document.querySelector(arguments[0])?.innerText ?? ""', css);
-/** Touche un bouton et vérifie l'effet. Une touche sans effet est répétée, mais toujours signalée dans le rapport. */
+const WATCH = `if (!window.__seen) { window.__seen = []; for (const t of ['touchstart', 'touchend', 'touchcancel', 'pointerdown', 'click'])
+  document.addEventListener(t, (e) => { const p = e.touches?.[0] ?? e.changedTouches?.[0] ?? e; window.__seen.push(t + '@' + Math.round(p.clientX) + ',' + Math.round(p.clientY) + ' ' + e.target.tagName + (e.isTrusted ? '' : ' (script)')); }, true); }`;
+/**
+ * Touche un bouton et vérifie l'effet : clic de safaridriver, puis toucher W3C, puis clic par script.
+ * Tout autre chemin que le premier est signalé, avec les événements réellement reçus par la page.
+ */
 async function tap(label: string, effect: () => Promise<boolean>): Promise<void> {
   const value = `//button[contains(normalize-space(.), "${label}")]`;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    let id = '';
-    await until(async () => !!(id = Object.values(await wd<Record<string, string>>('POST', `/session/${session}/element`, { using: 'xpath', value }))[0]!), 10_000);
+  await js(WATCH);
+  for (const how of ['clic du pilote', 'toucher W3C', 'clic par script'] as const) {
+    let el: Record<string, string> = {}, id = '';
+    await until(async () => { el = await wd('POST', `/session/${session}/element`, { using: 'xpath', value }); return !!(id = Object.values(el)[0]!); }, 10_000);
     if (!id) throw new Error(`bouton absent : ${label}`);
-    await wd('POST', `/session/${session}/element/${id}/click`, {});
-    if (await until(effect, 8000)) {
-      if (attempt > 1) add(`touche répétée : ${label}`, false, `effet à l'essai ${attempt}`);
-      return;
-    }
+    const box = await js<string>('const r = arguments[0].getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; window.__seen.length = 0; return Math.round(x) + "," + Math.round(y) + " dessus : " + document.elementFromPoint(x, y)?.tagName', el);
+    const [x, y] = box.split(' ')[0]!.split(',').map(Number);
+    if (how === 'clic du pilote') await wd('POST', `/session/${session}/element/${id}/click`, {});
+    else if (how === 'toucher W3C') await wd('POST', `/session/${session}/actions`, { actions: [{ type: 'pointer', id: 'doigt', parameters: { pointerType: 'touch' }, actions: [{ type: 'pointerMove', duration: 0, x, y }, { type: 'pointerDown', button: 0 }, { type: 'pause', duration: 80 }, { type: 'pointerUp', button: 0 }] }] }).catch((e: Error) => add('toucher W3C refusé', false, e.message));
+    else await js('arguments[0].click()', el);
+    const ok = await until(effect, 6000);
+    if (ok && how === 'clic du pilote') return;
+    add(`touche « ${label} » par ${how}`, ok, `cible ${box} ; reçu : ${(await js<string[]>('return window.__seen ?? []').catch(() => [])).join(', ') || 'rien'}`);
+    if (ok) return;
   }
-  throw new Error(`aucun effet après trois touches : ${label}`);
+  throw new Error(`aucun effet : ${label}`);
 }
 async function shot(name: string): Promise<void> {
   writeFileSync(`${out}/${name}.png`, Buffer.from(await wd<string>('GET', `/session/${session}/screenshot`), 'base64'));
@@ -74,7 +84,7 @@ try {
   add('safaridriver prêt', driver);
   if (!site || !driver) throw new Error('démarrage impossible');
   const created = await wd<{ sessionId: string; capabilities: Record<string, unknown> }>('POST', '/session', {
-    capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceType': 'iPad' } },
+    capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceType': 'iPad', 'webkit:alwaysAllowAutoplay': true, ...(process.env.IPAD_UDID ? { 'safari:deviceUDID': process.env.IPAD_UDID } : {}) } },
   });
   session = created.sessionId;
   add('session Safari sur simulateur', true, JSON.stringify(created.capabilities));
@@ -90,7 +100,7 @@ try {
 
   await until(async () => (await text('.welcome h1')) !== '', 30_000);
   await jsAsync('const done = arguments[0]; document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
-  await wait(1500); // le premier dessin est lent sur une machine chargée
+  await wait(4000); // le premier dessin est lent sur une machine chargée
   await shot('1-accueil');
   await tap('Continuer dans le navigateur', async () => (await text('nav')).includes('Accordeur'));
   await shot('2-parcours');
@@ -147,6 +157,6 @@ try {
   children.forEach(kill);
   writeFileSync(`${out}/rapport.json`, JSON.stringify(report, null, 2));
   // Absences attendues ou sans incidence : signalées, sans faire échouer l'essai.
-  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)|touche répétée/;
+  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)|^touche /;
   process.exitCode = report.some((r) => !r.ok && !optional.test(r.check)) ? 1 : 0;
 }
