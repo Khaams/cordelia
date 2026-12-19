@@ -1,15 +1,15 @@
 import { useMemo, useState } from 'react';
 import { CURRICULUM, LESSONS, lessonById } from '../data/curriculum.ts';
-import { useData } from '../data/store.ts';
-import { midiAt, noteName, type Position, type StringNumber } from '../music/theory.ts';
-import { need } from '../practice/adaptive.ts';
+import { forgetPaused, useData } from '../data/store.ts';
 import { currentLesson, dayKey, streak } from '../practice/progress.ts';
+import { reviewPlan } from '../practice/review.ts';
 import { Icon } from '../ui/Icon.tsx';
+import { describeSkill } from '../ui/skills.ts';
 import type { RunRequest } from './Runner.tsx';
 
 /** Les cases du manche sont les huit semaines, les repères sont les leçons. */
 export function Path({ onRun }: { onRun: (r: RunRequest) => void }) {
-  const { lessons, sessions, settings, skills } = useData();
+  const { lessons, sessions, settings, skills, paused } = useData();
   const currentId = currentLesson(LESSONS.map((l) => l.id), lessons) ?? LESSONS[LESSONS.length - 1]!.id;
   const currentWeek = CURRICULUM.findIndex((w) => w.lessons.some((l) => l.id === currentId));
   const [picked, setPicked] = useState<number | null>(null);
@@ -19,10 +19,8 @@ export function Path({ onRun }: { onRun: (r: RunRequest) => void }) {
   const days = streak(sessions, now);
   const run = (id: string): void => { const l = lessonById(id)!; onRun({ ...l, lessonId: l.id }); };
 
-  const weak = useMemo(() => [...skills.values()]
-    .filter((s) => s.id.startsWith('pos:') && s.attempts >= 2)
-    .map((s) => ({ s, n: need(s, Date.now()) })).sort((a, b) => b.n - a.n).slice(0, 6)
-    .map(({ s }): Position => { const [, string, fret] = s.id.split(':'); return { string: Number(string) as StringNumber, fret: Number(fret) }; }), [skills]);
+  const reviews = useMemo(() => reviewPlan(skills, Date.now()), [skills]);
+  const latest = paused[0];
 
   return (
     <div className="screen path">
@@ -40,6 +38,14 @@ export function Path({ onRun }: { onRun: (r: RunRequest) => void }) {
           </div>
         </div>
       </section>
+
+      {latest && (
+        <section className="review resume">
+          <div><strong>Reprendre : {(latest.request as RunRequest).title}</strong><p className="goal">Arrêté à {latest.done} sur {latest.total}.</p></div>
+          <button className="primary" onClick={() => onRun(latest.request as RunRequest)}>Reprendre</button>
+          <button className="ghost" onClick={() => void forgetPaused(latest.key)}>Oublier</button>
+        </section>
+      )}
 
       <nav className="neck" aria-label="Les huit semaines">
         {CURRICULUM.map((w, i) => (
@@ -70,10 +76,15 @@ export function Path({ onRun }: { onRun: (r: RunRequest) => void }) {
         </div>
       </section>
 
-      {weak.length >= 3 && (
-        <section className="review">
-          <div><h2>À consolider</h2><p className="goal">{weak.map((p) => noteName(midiAt(p), settings.notation)).join(', ')}</p></div>
-          <button onClick={() => onRun({ title: 'Révision ciblée', lessonId: null, activity: { kind: 'hunt', pool: weak, count: 12 } })}>Réviser 12 notes</button>
+      {reviews.length > 0 && (
+        <section className="reviews">
+          <h2>À consolider</h2>
+          {reviews.map((r) => (
+            <div className="review" key={r.id}>
+              <div><strong>{r.title}</strong><p className="goal">{r.reason}. {r.skills.length > 1 && r.id === 'pos' ? r.skills.map((id) => describeSkill(id, settings.notation).split(',')[0]).join(', ') : ''}</p></div>
+              <button onClick={() => onRun({ title: r.title, lessonId: null, activity: r.activity })}>Réviser</button>
+            </div>
+          ))}
         </section>
       )}
     </div>

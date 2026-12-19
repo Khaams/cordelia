@@ -8,6 +8,12 @@ export interface SessionRecord {
   stars: number;
   durationMs: number;
   notes: number;
+  /** Faux si l'exercice a été quitté avant la fin. */
+  completed: boolean;
+  /** Identifiant commun aux tentatives de la séance, absent avant la version 2. */
+  session?: string;
+  /** Notes de trop, oubliées, remplacées, et tentatives que le son ne permettait pas de juger. */
+  errors?: { insertions: number; omissions: number; substitutions: number; unclear: number };
   /** Régularité rythmique, présente seulement si la latence était calibrée. */
   timing?: { meanMs: number; spreadMs: number };
 }

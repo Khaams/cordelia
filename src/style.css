@@ -113,7 +113,12 @@ main { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior:
 .lesson em i { color: var(--line); height: 22px; }
 .lesson em .won { color: var(--amber); }
 .lesson.now { background: var(--raised); box-shadow: inset 0 0 0 3px var(--amber); }
-.review { flex-direction: row !important; align-items: center; justify-content: space-between; padding: 22px 26px; border-radius: var(--r); background: var(--panel); }
+.reviews { display: flex; flex-direction: column; gap: 12px; }
+.review strong { font-size: 20px; }
+.review p { margin: 4px 0 0; }
+.resume > div { flex: 1; }
+.controls.small { justify-content: flex-start; margin-top: 12px; }
+.review { gap: 16px; flex-direction: row !important; align-items: center; justify-content: space-between; padding: 22px 26px; border-radius: var(--r); background: var(--panel); }
 
 /* ---------- Jeux ---------- */
 .games { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
@@ -130,7 +135,13 @@ main { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior:
 /* ---------- Plein écran ---------- */
 .runner { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: radial-gradient(120% 90% at 50% 0%, #33241b 0%, var(--ebony) 62%); padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
 .runner-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 12px 18px 4px; font-weight: 650; font-size: 20px; }
-.runner-head small { justify-self: end; text-align: right; }
+.runner-side { justify-self: end; display: flex; align-items: center; gap: 14px; text-align: right; }
+.runner-side small { font-weight: 500; }
+.reliability { display: inline-flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; color: var(--muted); }
+.reliability.on i { width: 11px; height: 11px; border-radius: 50%; background: #8fb3d9; animation: breathe 2.4s ease-in-out infinite; }
+.reliability-advice { position: fixed; z-index: 41; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 16px; width: max-content; max-width: min(820px, calc(100% - 40px)); padding: 16px 22px; border-radius: 20px; background: var(--panel); box-shadow: 0 12px 40px rgb(0 0 0 / 0.5); color: var(--ivory); text-align: left; font-weight: 500; }
+.reliability-advice > span { flex: 1 1 340px; }
+@keyframes breathe { 50% { opacity: 0.35; } }
 .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
 .intro, .result { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 20px 40px 40px; text-align: center; overflow-y: auto; }
 .intro h1, .result h1 { font-size: clamp(46px, 7vw, 76px); }
@@ -269,6 +280,8 @@ main { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior:
 .settings label, .row-button { display: flex; justify-content: space-between; align-items: center; gap: 20px; width: 100%; min-height: 76px; padding: 10px 22px; border-radius: var(--r); background: var(--panel); text-align: left; font-weight: 550; }
 .row-button small { display: block; }
 .diagnostic { flex: 1; overflow-y: auto; display: grid; gap: 34px; align-content: start; width: min(940px, 100%); margin: 0 auto; padding: 20px 26px 50px; }
+.room { display: grid; gap: 14px; width: 100%; }
+.room .controls { justify-content: flex-start; }
 .diagnostic section { display: grid; gap: 14px; justify-items: start; }
 .checks { display: grid; gap: 2px; border-radius: var(--r); overflow: hidden; }
 .checks li { display: grid; grid-template-columns: 34px 1fr auto; gap: 14px; align-items: center; padding: 13px 20px; background: var(--panel); }

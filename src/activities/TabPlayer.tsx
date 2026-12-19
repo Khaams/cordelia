@@ -5,27 +5,33 @@ import { timeOfBeat, Transport } from '../audio/transport.ts';
 import { getData, recordAttempt, saveSettings, useData } from '../data/store.ts';
 import type { Score } from '../music/tab.ts';
 import { noteName, ORDINAL, type StringNumber } from '../music/theory.ts';
+import { FOREIGN } from '../audio/dsp/validator.ts';
 import { nextTempo, weakestBar } from '../practice/adaptive.ts';
-import { summarizeTiming, TimedMatcher } from '../practice/evaluators.ts';
+import { errorKind } from '../practice/attempts.ts';
+import { starsFor, summarizeTiming, TimedMatcher, type TimedHit } from '../practice/evaluators.ts';
 import { INK, IVORY, STRING_COLORS } from '../ui/colors.ts';
 import { Fretboard } from '../ui/Fretboard.tsx';
 import { Icon } from '../ui/Icon.tsx';
-import { useCanvas, useEngine, useNote, useRaf } from '../ui/hooks.ts';
-import { positionSkill, type ActivityProps } from './types.ts';
-import { useTarget } from './useTarget.ts';
+import { useCanvas, useEngine, useNote, useObservation, useRaf } from '../ui/hooks.ts';
+import { pieceSkill, positionSkill, type ActivityProps } from './types.ts';
+import { summarize, useTarget } from './useTarget.ts';
 
-type Mark = 'good' | 'late' | 'bad' | null;
+type Mark = 'good' | 'late' | 'bad' | 'unclear' | null;
+/** `null` : le son ne permettait pas de juger cette note. */
+interface Played { bar: number; ok: boolean | null }
 interface Props extends ActivityProps { score: Score; mode: 'wait' | 'tempo' }
 
 /** Latence supposée tant que l'appareil n'a pas été calibré : la fenêtre de jeu est alors élargie. */
 const DEFAULT_ROUND_TRIP = 0.06;
 
 /** Tablature défilante. `wait` : elle attend chaque note juste. `tempo` : elle suit le métronome. */
-export function TabPlayer({ score, mode, onDone }: Props) {
+export function TabPlayer({ score, mode, onDone, onProgress, resume, exercise }: Props) {
   const { settings } = useData();
   const { mic } = useEngine();
   const [phase, setPhase] = useState<'ready' | 'playing' | 'demo' | 'done'>('ready');
-  const [index, setIndex] = useState(0);
+  // Seul le mode attente se reprend au milieu d'un morceau : au tempo, on repart avec le décompte.
+  const saved = useRef(mode === 'wait' && Array.isArray(resume?.state) && resume.done < score.notes.length ? (resume.state as Played[]) : null);
+  const [index, setIndex] = useState(saved.current?.length ?? 0);
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: 'good' | 'bad' } | null>(null);
   const [combo, setCombo] = useState(0);
@@ -33,7 +39,7 @@ export function TabPlayer({ score, mode, onDone }: Props) {
   const bpm = Math.round(score.bpm * tempo);
 
   const view = useRef({ beat: -1, marks: score.notes.map((): Mark => null), flash: 0, flashString: 1 as StringNumber });
-  const results = useRef<Array<{ bar: number; ok: boolean }>>([]);
+  const results = useRef<Played[]>([]);
   const matcher = useRef<TimedMatcher | null>(null);
   const transport = useRef<Transport | null>(null);
   const barOf = (i: number): number => Math.floor(score.notes[i]!.beat / score.beatsPerBar + 1e-6);
@@ -41,40 +47,52 @@ export function TabPlayer({ score, mode, onDone }: Props) {
   const reset = (): void => {
     transport.current?.stop();
     engine.stopSounds();
-    view.current.marks = score.notes.map(() => null);
-    results.current = [];
-    setIndex(0);
+    const from = saved.current ?? [];
+    saved.current = null;
+    results.current = [...from];
+    view.current.marks = score.notes.map((_, i) => (from[i] ? (from[i].ok === null ? 'unclear' : from[i].ok ? 'good' : 'late') : null));
+    setIndex(from.length);
     setFailed(false);
     setCombo(0);
     setMessage(null);
   };
+  const tally = (): { good: number; judged: number } => ({ good: results.current.filter((r) => r.ok).length, judged: results.current.filter((r) => r.ok !== null).length });
   const finish = (timing: ReturnType<typeof summarizeTiming>, summary: string): void => {
     setPhase('done');
-    const good = results.current.filter((r) => r.ok).length;
-    setTimeout(() => onDone({ accuracy: good / score.notes.length, notes: score.notes.length, timing, weakBar: weakestBar(results.current), summary }), 700);
+    const { good, judged } = tally(), accuracy = good / Math.max(1, judged), m = mode === 'tempo' ? matcher.current : null;
+    const misses = m?.misses.filter((x) => x !== null) ?? [], piece = pieceSkill(score.id, mode), unclear = score.notes.length - judged;
+    // Le morceau entier est une compétence à part : enchaîner n'est pas la même chose que connaître chaque case.
+    recordAttempt({ activity: mode === 'tempo' ? 'tempo' : 'tab', exercise: exercise ?? score.id, skills: [piece], evaluated: judged >= score.notes.length * 0.6 ? [piece] : [], assistance: 'aucune', result: judged < score.notes.length * 0.6 ? 'non-evaluable' : starsFor(accuracy) >= 2 ? 'reussi' : 'echoue', bpm: mode === 'tempo' ? bpm : undefined, difficulty: score.notes.length, performance: mode === 'tempo' });
+    const errors = m
+      ? { insertions: m.insertions, omissions: misses.filter((x) => x.why === 'omission').length, substitutions: misses.filter((x) => x.why === 'substitution').length, unclear }
+      : { insertions: 0, omissions: 0, substitutions: judged - good, unclear };
+    setTimeout(() => onDone({ accuracy, notes: score.notes.length, timing, weakBar: weakestBar(results.current.filter((r): r is { bar: number; ok: boolean } => r.ok !== null)), summary, errors }), 700);
   };
 
   /* ---- Mode attente ---- */
   const waiting = mode === 'wait' && phase === 'playing';
   const target = score.notes[index];
   useTarget(waiting && target ? target.midi : null, index, {
-    hit: (_, ms) => {
+    hit: (e, ms, acoustic, credited) => {
       if (!target) return;
-      recordAttempt({ skill: positionSkill(target.string, target.fret), ok: !failed, ms });
-      results.current.push({ bar: barOf(index), ok: !failed });
-      view.current.marks[index] = failed ? 'late' : 'good';
+      const skill = positionSkill(target.string, target.fret), ok = failed ? false : credited ? true : null;
+      // La tablature montre où jouer : c'est de la technique guidée, pas la preuve que la case est connue par cœur.
+      recordAttempt({ activity: 'tab', exercise: exercise ?? score.id, skills: [skill], evaluated: credited ? [skill] : [], assistance: failed ? 'indice' : 'guide', result: credited ? 'reussi' : 'non-evaluable', responseMs: ms, target: target.midi, heard: e.midi, cents: Math.round(e.cents), acoustic });
+      results.current.push({ bar: barOf(index), ok });
+      view.current.marks[index] = ok === null ? 'unclear' : ok ? 'good' : 'late';
       view.current.flash = 1;
       view.current.flashString = target.string;
       setCombo(failed ? 0 : combo + 1);
       setMessage(null);
       setFailed(false);
-      if (index + 1 < score.notes.length) setIndex(index + 1);
-      else {
-        const good = results.current.filter((r) => r.ok).length;
-        finish(null, `${good} notes sur ${score.notes.length} justes du premier coup.`);
-      }
+      const { good, judged } = tally();
+      if (index + 1 < score.notes.length) {
+        setIndex(index + 1);
+        onProgress?.({ done: index + 1, total: score.notes.length, correct: good, unclear: results.current.length - judged, state: [...results.current] });
+      } else finish(null, `${good} notes sur ${judged} justes du premier coup.`);
     },
-    wrong: (e) => {
+    wrong: (e, ms, acoustic) => {
+      if (target) recordAttempt({ activity: 'tab', exercise: exercise ?? score.id, skills: [positionSkill(target.string, target.fret)], evaluated: [positionSkill(target.string, target.fret)], assistance: failed ? 'indice' : 'guide', result: 'echoue', error: errorKind(target.midi, e.midi), responseMs: ms, target: target.midi, heard: e.midi, acoustic });
       setFailed(true);
       setCombo(0);
       setMessage({ text: target && (e.midi - target.midi) % 12 === 0 ? 'Bonne note, autre octave' : `C’était ${noteName(e.midi, settings.notation)}`, tone: 'bad' });
@@ -113,18 +131,26 @@ export function TabPlayer({ score, mode, onDone }: Props) {
     setPhase('playing');
   };
 
-  useNote((e) => {
-    // Mains libres : n'importe quelle note lance l'exercice.
-    if (phase === 'ready') { start(); return; }
+  // Mains libres : n'importe quelle note de guitare lance l'exercice. Une voix, non.
+  useNote(() => { if (phase === 'ready') start(); });
+  const note = (h: TimedHit | null, i: number, o: Partial<Parameters<typeof recordAttempt>[0]>): void => {
+    const n = score.notes[i]!, skill = positionSkill(n.string, n.fret), calibrated = settings.roundTrip !== null;
+    const result = o.result ?? (h?.credited ? 'reussi' : 'non-evaluable');
+    recordAttempt({
+      activity: 'tempo', exercise: exercise ?? score.id, skills: [skill], evaluated: result === 'non-evaluable' ? [] : [skill], assistance: 'guide', performance: true, result, bpm, target: n.midi,
+      ...(h ? { heard: h.event.midi, cents: Math.round(h.event.cents), acoustic: summarize(h.event, 0), ...(calibrated ? { rhythmMs: Math.round(h.delta * 1000) } : {}) } : {}), ...o,
+    });
+  };
+  useObservation((e) => {
     if (phase !== 'playing' || mode !== 'tempo' || !matcher.current || e.revises) return;
     const h = matcher.current.note(e);
     if (!h) { if ((transport.current?.beat ?? 0) > score.beatsPerBar) setCombo(0); return; }
     const n = score.notes[h.index]!;
-    view.current.marks[h.index] = 'good';
+    view.current.marks[h.index] = h.credited ? 'good' : 'unclear';
     view.current.flash = 1;
     view.current.flashString = n.string;
-    results.current.push({ bar: barOf(h.index), ok: true });
-    recordAttempt({ skill: positionSkill(n.string, n.fret), ok: true, ms: 1200 });
+    results.current.push({ bar: barOf(h.index), ok: h.credited ? true : null });
+    note(h, h.index, {});
     setCombo((c) => c + 1);
   });
 
@@ -145,19 +171,20 @@ export function TabPlayer({ score, mode, onDone }: Props) {
     }
     const m = matcher.current;
     if (!m) return;
-    for (const i of m.expire(engine.now)) {
-      v.marks[i] = 'bad';
-      const n = score.notes[i]!;
-      results.current.push({ bar: barOf(i), ok: false });
-      recordAttempt({ skill: positionSkill(n.string, n.fret), ok: false, ms: 0 });
-      setCombo(0);
+    for (const miss of m.expire(engine.now, engine.foreign >= FOREIGN)) {
+      const unclear = miss.why === 'non-evaluable';
+      v.marks[miss.index] = unclear ? 'unclear' : 'bad';
+      results.current.push({ bar: barOf(miss.index), ok: unclear ? null : false });
+      note(null, miss.index, unclear ? { result: 'non-evaluable' } : { result: 'echoue', error: miss.why as 'omission' | 'substitution', ...(miss.heard === undefined ? {} : { heard: miss.heard }) });
+      if (!unclear) setCombo(0);
     }
     const next = score.notes.findIndex((n) => n.beat >= v.beat - 0.15);
     if (next >= 0 && next !== index) setIndex(next);
     if (phase === 'playing' && results.current.length >= score.notes.length) {
       t.stop();
-      const timing = settings.roundTrip === null ? null : summarizeTiming(m.hits.flatMap((h) => (h ? [h.delta] : [])));
-      const upcoming = nextTempo(tempo, m.accuracy);
+      const timing = settings.roundTrip === null ? null : summarizeTiming(m.hits.flatMap((h) => (h?.credited ? [h.delta] : [])));
+      // Trop de notes impossibles à juger : le tempo ne bouge pas.
+      const { judged } = tally(), upcoming = judged >= score.notes.length * 0.6 ? nextTempo(tempo, m.accuracy) : tempo;
       void saveSettings({ tempo: { ...getData().settings.tempo, [score.id]: upcoming } });
       finish(timing, upcoming > tempo ? `Prochain passage à ${Math.round(score.bpm * upcoming)} BPM, un peu plus vite.` : upcoming < tempo ? `Prochain passage à ${Math.round(score.bpm * upcoming)} BPM, pour consolider.` : 'Même tempo au prochain passage.');
     }
@@ -253,7 +280,7 @@ function drawTab(g: CanvasRenderingContext2D, w: number, h: number, score: Score
   score.notes.forEach((n, i) => {
     const nx = x(n.beat), width = Math.max(size, n.duration * ppb - 10);
     if (nx > w + 60 || nx + width < -60) return;
-    const mark = v.marks[i], color = mark === 'good' ? IVORY : mark === 'late' ? '#a08f7a' : mark === 'bad' ? '#8a4a43' : STRING_COLORS[n.string];
+    const mark = v.marks[i], color = mark === 'good' ? IVORY : mark === 'late' ? '#a08f7a' : mark === 'unclear' ? '#6f7f95' : mark === 'bad' ? '#8a4a43' : STRING_COLORS[n.string];
     const boost = i === current ? 1.1 + 0.05 * Math.sin(performance.now() / 160) : 1, s = size * boost;
     g.globalAlpha = mark ? 0.75 : 1;
     g.fillStyle = color;

@@ -4,6 +4,7 @@
 // Un simulateur ne dit rien du micro physique, des haut-parleurs, de la latence réelle ni des interruptions.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { renderPluck } from '../../src/audio/synth/pluck.ts';
 import { promptToMidi, virtualGuitar } from '../guitar.ts';
 
 const out = process.argv[2] ?? 'test-results/ipad';
@@ -62,7 +63,7 @@ async function tap(label: string, effect: () => Promise<boolean>): Promise<void>
 async function shot(name: string): Promise<void> {
   writeFileSync(`${out}/${name}.png`, Buffer.from(await wd<string>('GET', `/session/${session}/screenshot`), 'base64'));
 }
-const plug = (): Promise<unknown> => js(`(${virtualGuitar.toString()})({ loopbackMs: 0, deny: false })`);
+const plug = (): Promise<unknown> => js(`window.pluckString = ${renderPluck.toString()}; (${virtualGuitar.toString()})({ loopbackMs: 0, deny: false })`);
 const play = (midi: number, o: object): Promise<unknown> => js('window.guitar.play(arguments[0], arguments[1])', midi, o);
 
 const children: ChildProcess[] = [];

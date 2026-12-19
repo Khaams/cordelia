@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { NoteEvent } from '../../src/audio/dsp/types.ts';
+import type { NoteEvent, Validity } from '../../src/audio/dsp/types.ts';
 import { LESSONS } from '../../src/data/curriculum.ts';
 import { SCORES, scoreById } from '../../src/data/scores.ts';
 import { barCount, parseScore, sliceBars } from '../../src/music/tab.ts';
 import { CHORDS, chordPositions, easiestPosition, midiAt, noteName, parseNote } from '../../src/music/theory.ts';
-import { need, newSkill, nextTempo, pickNext, updateSkill, weakestBar, type Skill } from '../../src/practice/adaptive.ts';
+import { need, newSkill, nextTempo, pickNext, stageOf, updateSkill, weakestBar, type Skill } from '../../src/practice/adaptive.ts';
 import { estimateRoundTrip, GRACE, starsFor, TargetJudge, TimedMatcher } from '../../src/practice/evaluators.ts';
 import { currentLesson, mergeLesson, minutesPerDay, streak, type SessionRecord } from '../../src/practice/progress.ts';
 
 const note = (midi: number, onset: number, extra: Partial<NoteEvent> = {}): NoteEvent =>
   ({ type: 'note', midi, cents: 0, onsetTime: onset, confirmedTime: onset + 0.06, clarity: 1, db: -20, legato: false, ...extra });
+
+const heard = (validity: Validity): Partial<NoteEvent> => ({ observation: { validity, guitarConfidence: 0.5, speechConfidence: 0.5, reasons: [] } as unknown as NonNullable<NoteEvent['observation']> });
 
 describe('théorie et tablatures', () => {
   it('noms, positions et doigtés', () => {
@@ -68,25 +70,54 @@ describe('juge de note', () => {
     j.arm(60, 5);
     expect(j.note(note(60, 4.9))).toBeNull();
   });
+  it('la corde précédente qui résonne encore n’est pas une erreur, la rejouer plus tard en est une', () => {
+    const j = new TargetJudge();
+    j.arm(45, 0);
+    j.note(note(45, 1));
+    j.arm(55, 1.1);
+    expect(j.note(note(45, 1.5))?.kind).toBe('ignored');
+    expect(j.note(note(45, 3))).toBeNull();
+    expect(j.tick(3.5)?.kind).toBe('wrong');
+  });
+  it('un son douteux fait avancer l’exercice sans rien créditer', () => {
+    for (const v of ['uncertain', 'contaminated'] as const) {
+      const j = new TargetJudge();
+      j.arm(60, 0);
+      expect(j.note(note(60, 1, heard(v)))).toMatchObject({ kind: 'hit', credited: false });
+    }
+  });
+  it('un son étranger n’est jamais une erreur, ni une réussite', () => {
+    for (const v of ['uncertain', 'contaminated', 'non-instrumental'] as const) {
+      const j = new TargetJudge();
+      j.arm(60, 0);
+      expect(j.note(note(64, 1, heard(v)))?.kind).toBe('ignored');
+      expect(j.tick(9)).toBeNull();
+    }
+    const j = new TargetJudge();
+    j.arm(60, 0);
+    expect(j.note(note(60, 1, heard('non-instrumental')))?.kind).toBe('ignored');
+  });
 });
 
 describe('jeu en rythme', () => {
   const targets = [0, 1, 2, 3].map((time) => ({ time, midi: 60 }));
   it('compense la latence et mesure l’écart', () => {
     const m = new TimedMatcher(targets, 0.12);
-    expect(m.note(note(60, 1.15))).toEqual({ index: 1, delta: expect.closeTo(0.03) });
+    expect(m.note(note(60, 1.15))).toMatchObject({ index: 1, delta: expect.closeTo(0.03), credited: true });
   });
   it('une note ne valide qu’une cible, les notes en trop sont comptées', () => {
     const m = new TimedMatcher(targets, 0);
     m.note(note(60, 0));
     expect(m.note(note(60, 0.05))).toBeNull();
     expect(m.note(note(61, 1))).toBeNull();
-    expect(m.extras).toBe(2);
+    // La note fausse jouée à la place de la 2e cible est une substitution, pas une note en trop.
+    expect(m.insertions).toBe(1);
+    expect(m.expire(1.6).map((x) => [x.index, x.why, x.heard])).toEqual([[1, 'substitution', 61]]);
   });
   it('déclare manquée une cible seulement après le délai de confirmation', () => {
     const m = new TimedMatcher(targets, 0.1);
     expect(m.expire(0.3)).toEqual([]);
-    expect(m.expire(0.6)).toEqual([0]);
+    expect(m.expire(0.6)).toEqual([{ index: 0, why: 'omission' }]);
     expect(m.accuracy).toBe(0);
   });
   it('des croches rapides ne se volent pas leurs validations', () => {
@@ -94,6 +125,15 @@ describe('jeu en rythme', () => {
     const m = new TimedMatcher(fast, 0);
     fast.forEach((t) => m.note(note(60, t.time + 0.04)));
     expect(m.hits.map((h) => h?.index)).toEqual([0, 1, 2, 3]);
+  });
+  it('une note couverte par une voix n’est ni juste ni oubliée', () => {
+    const m = new TimedMatcher(targets, 0);
+    m.note(note(60, 0));
+    m.note(note(67, 1, heard('contaminated'))); // son douteux dans la fenêtre de la 2e cible
+    expect(m.expire(1.6)[0]).toMatchObject({ index: 1, why: 'non-evaluable' });
+    expect(m.expire(2.6, true)[0]).toMatchObject({ index: 2, why: 'non-evaluable' }); // voix en cours
+    expect(m.expire(3.6)[0]).toMatchObject({ index: 3, why: 'omission' });
+    expect(m.accuracy).toBe(0.5);
   });
 });
 
@@ -111,23 +151,45 @@ describe('calibrage', () => {
 });
 
 describe('adaptation', () => {
+  const solo = { result: 'reussi', assistance: 'aucune', activity: 'hunt', responseMs: 1500 } as const, DAY = 86_400_000;
+  const skill = (o: Partial<Skill> & { id: string }): Skill => ({ ...newSkill(o.id), ...o });
   it('la maîtrise monte avec les réussites et baisse avec les erreurs', () => {
     let s = newSkill('a');
-    for (let i = 0; i < 10; i++) s = updateSkill(s, { skill: 'a', ok: true, ms: 1500 }, i * 1000);
+    for (let i = 0; i < 10; i++) s = updateSkill(s, solo, i * 1000);
     expect(s.mastery).toBeGreaterThan(0.9);
-    const low = updateSkill(s, { skill: 'a', ok: false, ms: 0 }, 20000);
+    const low = updateSkill(s, { ...solo, result: 'echoue' }, 20000);
     expect(low.mastery).toBeLessThan(s.mastery);
     expect(low.interval).toBe(0);
   });
   it('une compétence maîtrisée revient en révision après son intervalle', () => {
-    const s: Skill = { id: 'a', mastery: 0.95, attempts: 20, correct: 19, ms: 1200, interval: 2, lastSeen: 0 };
+    const s = skill({ id: 'a', mastery: 0.95, attempts: 20, correct: 19, ms: 1200, interval: 2, lastSeen: 0 });
     expect(need(s, 86_400_000 * 5)).toBeGreaterThan(need(s, 86_400_000));
+  });
+  it('une réussite aidée ne valide pas l’autonomie', () => {
+    let s = newSkill('a');
+    for (let d = 0; d < 10; d++) s = updateSkill(s, { ...solo, assistance: d % 2 ? 'indice' : 'guide' }, d * DAY);
+    expect(s).toMatchObject({ mastery: 0.3, attempts: 0, correct: 0, retained: 0, days: 0, helped: 10 });
+    expect(s.guided).toBeGreaterThan(0.85);
+    expect(['autonome', 'consolide']).not.toContain(stageOf(s));
+  });
+  it('une observation non évaluable ne change rien, pas même la date', () => {
+    const s = updateSkill(newSkill('a'), solo, 5000);
+    expect(updateSkill(s, { ...solo, result: 'non-evaluable' }, 9 * DAY)).toBe(s);
+  });
+  it('cinquante réussites de suite ne sont pas une rétention, trois jours espacés si', () => {
+    let s = newSkill('a');
+    for (let i = 0; i < 50; i++) s = updateSkill(s, solo, 1e12 + i * 20_000);
+    expect(s).toMatchObject({ retained: 0, days: 1, interval: 1 });
+    expect(stageOf(s)).toBe('autonome');
+    for (const d of [1, 3]) s = updateSkill(s, solo, 1e12 + d * DAY);
+    expect(s).toMatchObject({ retained: 2, days: 3 });
+    expect(stageOf(s)).toBe('consolide');
   });
   it('tire bien plus souvent les points faibles, sans répétition immédiate', () => {
     const skills = new Map<string, Skill>([
-      ['fort', { id: 'fort', mastery: 0.95, attempts: 20, correct: 19, ms: 1000, interval: 8, lastSeen: 1000 }],
-      ['faible', { id: 'faible', mastery: 0.2, attempts: 20, correct: 4, ms: 4000, interval: 0, lastSeen: 1000 }],
-      ['moyen', { id: 'moyen', mastery: 0.6, attempts: 20, correct: 12, ms: 2000, interval: 1, lastSeen: 1000 }],
+      ['fort', skill({ id: 'fort', mastery: 0.95, attempts: 20, correct: 19, ms: 1000, interval: 8, lastSeen: 1000 })],
+      ['faible', skill({ id: 'faible', mastery: 0.2, attempts: 20, correct: 4, ms: 4000, interval: 0, lastSeen: 1000 })],
+      ['moyen', skill({ id: 'moyen', mastery: 0.6, attempts: 20, correct: 12, ms: 2000, interval: 1, lastSeen: 1000 })],
     ]);
     let seed = 1, last: string | null = null;
     const random = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -154,7 +216,7 @@ describe('adaptation', () => {
 });
 
 describe('progression', () => {
-  const at = (y: number, m: number, d: number): SessionRecord => ({ ts: new Date(y, m - 1, d, 18).getTime(), kind: 'tab', lessonId: null, accuracy: 1, stars: 3, durationMs: 600000, notes: 10 });
+  const at = (y: number, m: number, d: number): SessionRecord => ({ ts: new Date(y, m - 1, d, 18).getTime(), kind: 'tab', lessonId: null, accuracy: 1, stars: 3, durationMs: 600000, notes: 10, completed: true });
   it('série de jours, y compris au changement d’heure', () => {
     const s = [at(2026, 3, 27), at(2026, 3, 28), at(2026, 3, 29), at(2026, 3, 30)];
     expect(streak(s, new Date(2026, 2, 30, 20).getTime())).toBe(4);

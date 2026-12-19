@@ -3,7 +3,8 @@ import type { NoteEvent, OnsetEvent, PitchFrame } from './dsp/types.ts';
 import { midiToFreq } from './dsp/pitch.ts';
 import { renderPluck } from './synth/pluck.ts';
 import { SmoothClock } from './clock.ts';
-import type { WorkerInput, WorkerOutput } from './analysis.worker.ts';
+import type { Ambience, WorkerInput, WorkerOutput } from './analysis.worker.ts';
+import type { Sensitivity } from './dsp/validator.ts';
 
 /**
  * - `interrupted` : iPadOS a coupé l'audio (appel, Siri, veille, autre app). Un toucher relance tout.
@@ -24,7 +25,7 @@ const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | 'timeout'> => P
 export class AudioEngine {
   state: EngineState = { mic: 'off', detail: '', silentInput: false };
   /** Dernière trame d'analyse, lue par les animations sans passer par React. */
-  latest: { frame: PitchFrame | null; peak: number; cpuMs: number; receivedAt: number } = { frame: null, peak: 0, cpuMs: 0, receivedAt: 0 };
+  latest: { frame: PitchFrame | null; peak: number; cpuMs: number; receivedAt: number; ambience: Ambience } = { frame: null, peak: 0, cpuMs: 0, receivedAt: 0, ambience: { voice: 0, other: 0 } };
   /** Journal technique affiché dans le diagnostic. */
   readonly log: string[] = [];
 
@@ -34,6 +35,7 @@ export class AudioEngine {
   private nodes: AudioNode[] = [];
   private worker: Worker | null = null;
   private mode: AnalysisMode = 'play';
+  private sensitivity: Sensitivity = 'equilibre';
   private wanted = false;
   private generation = 0;
   private lastFrameAt = 0;
@@ -62,7 +64,12 @@ export class AudioEngine {
   /* ---------- Abonnements ---------- */
   subscribe = (f: () => void): (() => void) => { this.stateListeners.add(f); return () => this.stateListeners.delete(f); };
   getState = (): EngineState => this.state;
-  onNote(f: (e: NoteEvent) => void): () => void { this.noteListeners.add(f); return () => this.noteListeners.delete(f); }
+  /** Notes de guitare sûres. `doubtful` y ajoute les notes mises en doute dans le calme : utile pour créer, où rien n'est jugé. */
+  onNote(f: (e: NoteEvent) => void, doubtful = false): () => void {
+    return this.onObservation((e) => { const v = e.observation?.validity ?? 'valid'; if (v === 'valid' || (doubtful && v === 'uncertain')) f(e); });
+  }
+  /** Toutes les notes entendues, avec leur validité : pour les juges, qui décident quoi faire du doute. */
+  onObservation(f: (e: NoteEvent) => void): () => void { this.noteListeners.add(f); return () => this.noteListeners.delete(f); }
   onOnset(f: (e: OnsetEvent) => void): () => void { this.onsetListeners.add(f); return () => this.onsetListeners.delete(f); }
   onFrame(f: (f: PitchFrame) => void): () => void { this.frameListeners.add(f); return () => this.frameListeners.delete(f); }
 
@@ -153,6 +160,14 @@ export class AudioEngine {
     this.post({ type: 'mode', mode });
   }
 
+  setSensitivity(sensitivity: Sensitivity): void {
+    if (sensitivity === this.sensitivity) return;
+    this.sensitivity = sensitivity;
+    this.post({ type: 'sensitivity', sensitivity });
+  }
+  /** Présence récente d'un son étranger à la guitare (0 à 1). */
+  get foreign(): number { return Math.max(this.latest.ambience.voice, this.latest.ambience.other); }
+
   /** À appeler dans un geste de l'utilisateur. */
   async startMic(): Promise<boolean> {
     this.wanted = true;
@@ -239,11 +254,11 @@ export class AudioEngine {
     this.worker.onerror = (e) => this.set({ mic: 'error', detail: `analyse : ${e.message}` });
     if (this.relay) {
       node.port.onmessage = (e: MessageEvent<{ samples: Float32Array; time: number }>) => this.post({ type: 'audio', ...e.data }, [e.data.samples.buffer]);
-      this.post({ type: 'init', sampleRate: ctx.sampleRate, mode: this.mode });
+      this.post({ type: 'init', sampleRate: ctx.sampleRate, mode: this.mode, sensitivity: this.sensitivity });
     } else {
       const channel = new MessageChannel();
       node.port.postMessage({ port: channel.port1 }, [channel.port1]);
-      this.post({ type: 'init', sampleRate: ctx.sampleRate, mode: this.mode, port: channel.port2 }, [channel.port2]);
+      this.post({ type: 'init', sampleRate: ctx.sampleRate, mode: this.mode, sensitivity: this.sensitivity, port: channel.port2 }, [channel.port2]);
     }
 
     const track = stream.getAudioTracks()[0]!;
@@ -282,7 +297,7 @@ export class AudioEngine {
       this.framesSeen++;
       this.onFlow?.();
       if (m.peak > 1e-5) { this.lastSignalAt = this.lastFrameAt; this.recoveries = 0; }
-      this.latest = { frame: m.frame, peak: m.peak, cpuMs: m.cpuMs, receivedAt: this.lastFrameAt };
+      this.latest = { frame: m.frame, peak: m.peak, cpuMs: m.cpuMs, receivedAt: this.lastFrameAt, ambience: m.ambience };
       this.frameListeners.forEach((f) => f(m.frame));
     } else if (m.event.type === 'note') {
       const e = m.event;
@@ -303,7 +318,7 @@ export class AudioEngine {
     this.nodes = [];
     this.worker?.terminate();
     this.worker = null;
-    this.latest = { frame: null, peak: 0, cpuMs: 0, receivedAt: 0 };
+    this.latest = { frame: null, peak: 0, cpuMs: 0, receivedAt: 0, ambience: { voice: 0, other: 0 } };
     this.framesSeen = 0;
   }
 

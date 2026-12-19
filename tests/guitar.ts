@@ -1,8 +1,16 @@
+import type { renderPluck } from '../src/audio/synth/pluck.ts';
+import type { renderVoice } from './voice.ts';
+
 declare global {
   interface Window {
+    /** Synthèse de corde de l'application, injectée avant la guitare virtuelle. */
+    pluckString: typeof renderPluck;
+    speech: typeof renderVoice;
     guitar: {
       play: (midi: number, o?: { delay?: number; cents?: number; duration?: number }) => void;
       sequence: (notes: Array<{ midi: number; at: number }>) => void;
+      /** Voix de synthèse près du micro (tests/voice.ts). */
+      speak: (seconds: number, f0?: number) => void;
       endTrack: () => void;
       /** Horloge du contexte audio de la guitare, en secondes. */
       clock: () => number;
@@ -13,7 +21,7 @@ declare global {
 
 /**
  * Guitare virtuelle branchée à la place du micro physique : `getUserMedia` renvoie un flux audio réel,
- * alimenté par des cordes synthétiques. Tout ce qui suit (AudioWorklet, Worker, détection, exercices)
+ * alimenté par des cordes synthétiques (injecter d'abord `pluckString` et `speech`). Tout ce qui suit (AudioWorklet, Worker, détection, exercices)
  * est le code de production, sans aucune modification. Seule la capsule du micro n'est pas testée.
  */
 export function virtualGuitar({ loopbackMs, deny }: { loopbackMs: number; deny: boolean }): void {
@@ -40,7 +48,8 @@ export function virtualGuitar({ loopbackMs, deny }: { loopbackMs: number; deny: 
   }
   const open = (): void => {
     if (ctx) return;
-    ctx = new Native();
+    // Grand tampon : une microcoupure du flux simulé ressemble à une nouvelle attaque, ce qu'un vrai micro ne produit pas.
+    ctx = new Native({ latencyHint: loopbackMs ? 'interactive' : 'playback' });
     bus = ctx.createMediaStreamDestination();
     const quiet = ctx.createBufferSource(), b = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = b.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = (Math.random() - 0.5) * 0.0004; // souffle de pièce
@@ -51,28 +60,29 @@ export function virtualGuitar({ loopbackMs, deny }: { loopbackMs: number; deny: 
     void ctx.resume();
   };
   const note = (midi: number, at: number, cents = 0, duration = 0.9): void => {
-    const c = ctx!, f = 440 * 2 ** ((midi - 69 + cents / 100) / 12);
-    const env = c.createGain();
-    env.gain.setValueAtTime(0, at);
-    env.gain.linearRampToValueAtTime(0.22, at + 0.002);
-    env.gain.exponentialRampToValueAtTime(0.012, at + duration);
-    env.gain.linearRampToValueAtTime(0, at + duration + 0.03);
-    env.connect(bus!);
-    for (let h = 1; h <= 8 && h * f < 12000; h++) {
-      const osc = c.createOscillator(), g = c.createGain();
-      osc.frequency.value = h * f * Math.sqrt(1 + 0.00005 * h * h);
-      g.gain.setValueAtTime((Math.abs(Math.sin(Math.PI * h * 0.18)) / h) * (h === 1 ? 0.6 : 1), at);
-      g.gain.exponentialRampToValueAtTime(0.0005, at + duration * (1.4 / Math.sqrt(h)));
-      osc.connect(g).connect(env);
-      osc.start(at);
-      osc.stop(at + duration + 0.05);
-    }
+    // Même corde modélisée que celle de l'application (Karplus-Strong), étouffée à la fin de la durée demandée.
+    const c = ctx!, samples = window.pluckString({ freq: 440 * 2 ** ((midi - 69 + cents / 100) / 12), sampleRate: c.sampleRate, duration: duration + 0.1 });
+    const b = c.createBuffer(1, samples.length, c.sampleRate), src = c.createBufferSource(), env = c.createGain();
+    b.copyToChannel(samples, 0);
+    src.buffer = b;
+    env.gain.setValueAtTime(0.3, at);
+    env.gain.exponentialRampToValueAtTime(0.015, at + duration); // s'éteint sans être coupée net
+    env.gain.linearRampToValueAtTime(0, at + duration + 0.04);
+    src.connect(env).connect(bus!);
+    src.start(at);
   };
   window.guitar = {
     opened: 0,
     clock: () => ctx?.currentTime ?? 0,
     play: (midi, p = {}) => note(midi, ctx!.currentTime + 0.02 + (p.delay ?? 0), p.cents, p.duration),
     sequence: (notes) => { const t = ctx!.currentTime; notes.forEach((n) => note(n.midi, t + n.at, 0, 0.35)); },
+    speak: (seconds, f0 = 130) => {
+      const c = ctx!, samples = window.speech({ seconds, sampleRate: c.sampleRate, f0, seed: 3 }), b = c.createBuffer(1, samples.length, c.sampleRate), src = c.createBufferSource();
+      b.copyToChannel(samples, 0);
+      src.buffer = b;
+      src.connect(bus!);
+      src.start();
+    },
     endTrack: () => { const t = stream!.getAudioTracks()[0]!; t.stop(); t.dispatchEvent(new Event('ended')); },
   };
   navigator.mediaDevices.getUserMedia = async () => {

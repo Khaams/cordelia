@@ -36,6 +36,7 @@ export function App() {
     // Demandé dès qu'il y a quelque chose à protéger. Safari l'accorde surtout aux applications installées.
     if (practiced) void navigator.storage?.persist?.().catch(() => false);
   }, [practiced]);
+  useEffect(() => { engine.setSensitivity(settings.sensitivity); }, [settings.sensitivity]);
   // Le micro ne reste ouvert que sur les écrans qui s'en servent.
   const usesMic = !!request || diagnostic || tab === 'accordeur' || tab === 'studio';
   useEffect(() => { if (!usesMic && engine.getState().mic !== 'off') engine.stopMic(); }, [usesMic]);

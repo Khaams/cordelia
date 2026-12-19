@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GROOVES, hit as drum } from '../audio/drums.ts';
 import { engine } from '../audio/engine.ts';
 import { Transport } from '../audio/transport.ts';
-import { getData, useData } from '../data/store.ts';
+import { getData, recordAttempt, useData } from '../data/store.ts';
 import { inScale, midiAt, noteName, positionsOf, STRINGS, type Position, type ScaleName } from '../music/theory.ts';
 import { Fretboard, type Marker } from '../ui/Fretboard.tsx';
 import { Icon } from '../ui/Icon.tsx';
@@ -10,7 +10,7 @@ import { useNote } from '../ui/hooks.ts';
 import type { ActivityProps } from './types.ts';
 
 /** Improvisation : la gamme s'allume sur le manche et chaque note réellement jouée s'y inscrit. */
-export function Jam({ root, scale, notes, onDone }: Partial<ActivityProps> & { root: number; scale: ScaleName; notes?: number }) {
+export function Jam({ root, scale, notes, onDone, exercise }: Partial<ActivityProps> & { root: number; scale: ScaleName; notes?: number }) {
   const { settings } = useData();
   const [backing, setBacking] = useState(false);
   const [bpm, setBpm] = useState(84);
@@ -52,9 +52,10 @@ export function Jam({ root, scale, notes, onDone }: Partial<ActivityProps> & { r
     if (notes && next.total >= notes && onDone) {
       finished.current = true;
       transport.current?.stop();
-      setTimeout(() => onDone({ accuracy: next.inside / next.total, notes: next.total, summary: `${next.inside} notes sur ${next.total} dans la gamme.` }), 900);
+      recordAttempt({ activity: 'jam', exercise, skills: [`scale:${scale}`], evaluated: [], assistance: 'guide', result: 'reussi', exploration: true, difficulty: next.inside / next.total });
+      setTimeout(() => onDone({ accuracy: 1, creative: true, notes: next.total, summary: next.inside === next.total ? `${next.total} notes, toutes dans la gamme.` : `${next.total} notes, dont ${next.total - next.inside} hors de la gamme : des tensions à résoudre, pas des fautes.` }), 900);
     }
-  });
+  }, true, true);
 
   const scaleMarkers: Marker[] = STRINGS.flatMap((string) => Array.from({ length: frets + 1 }, (_, fret): Position => ({ string, fret })))
     .filter((p) => inScale(midiAt(p), root, scale))

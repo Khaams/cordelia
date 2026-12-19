@@ -18,9 +18,14 @@ const onPortrait = (f: () => void): (() => void) => {
 };
 export const usePortrait = (): boolean => useSyncExternalStore(onPortrait, () => portraitQuery.matches);
 
-export function useNote(handler: (e: NoteEvent) => void, active = true): void {
+export function useNote(handler: (e: NoteEvent) => void, active = true, doubtful = false): void {
   const ref = useLatest(handler);
-  useEffect(() => (active ? engine.onNote((e) => ref.current(e)) : undefined), [active, ref]);
+  useEffect(() => (active ? engine.onNote((e) => ref.current(e), doubtful) : undefined), [active, doubtful, ref]);
+}
+/** Toutes les notes entendues, douteuses comprises. */
+export function useObservation(handler: (e: NoteEvent) => void, active = true): void {
+  const ref = useLatest(handler);
+  useEffect(() => (active ? engine.onObservation((e) => ref.current(e)) : undefined), [active, ref]);
 }
 export function useRaf(tick: (t: number) => void, active = true): void {
   const ref = useLatest(tick);

@@ -1,23 +1,32 @@
-import type { NoteEvent } from '../audio/dsp/types.ts';
-
-/** Une tentative sur une compétence : l'unité qui alimente la progression adaptative. */
-export interface Attempt { skill: string; ok: boolean; ms: number }
+import type { NoteEvent, Validity } from '../audio/dsp/types.ts';
 
 /**
  * Juge asymétrique. Une note juste est validée tout de suite ; une note fausse n'est comptée
  * qu'après GRACE secondes, car le détecteur peut corriger sa lecture juste après l'attaque.
  */
 export const GRACE = 0.2;
+/** Juste après une réussite, la corde précédente résonne encore : la réentendre n'est pas une erreur (s). */
+const RINGING = 1;
 
-export type Verdict = { kind: 'hit'; event: NoteEvent } | { kind: 'wrong'; event: NoteEvent };
+const validityOf = (e: NoteEvent): Validity => e.observation?.validity ?? 'valid';
+const doubtful = (v: Validity): boolean => v === 'uncertain' || v === 'contaminated';
+
+/**
+ * - `hit` : la note demandée. `credited` est faux si le son était douteux : l'exercice avance, rien n'est porté au crédit de l'élève.
+ * - `wrong` : une autre note, jouée sans ambiguïté sur une guitare.
+ * - `ignored` : son étranger ou douteux. Jamais une erreur.
+ */
+export type Verdict = { kind: 'hit'; event: NoteEvent; credited: boolean } | { kind: 'wrong'; event: NoteEvent } | { kind: 'ignored'; event: NoteEvent };
 
 export class TargetJudge {
   private target = -1;
+  private previous = -1;
   private armedAt = -Infinity;
   private suspect: NoteEvent | null = null;
 
   /** @param armedAt les attaques antérieures à cet instant (s) sont ignorées (résonance, son de l'application). */
   arm(midi: number, armedAt: number): void {
+    this.previous = this.target;
     this.target = midi;
     this.armedAt = armedAt;
     this.suspect = null;
@@ -25,10 +34,13 @@ export class TargetJudge {
 
   note(e: NoteEvent): Verdict | null {
     if (this.target < 0 || e.onsetTime < this.armedAt) return null;
-    if (e.midi === this.target) {
+    const v = validityOf(e);
+    if (e.midi === this.target && (v === 'valid' || doubtful(v))) {
       this.suspect = null;
-      return { kind: 'hit', event: e };
+      return { kind: 'hit', event: e, credited: v === 'valid' };
     }
+    const ringing = e.midi === this.previous && e.onsetTime - this.armedAt < RINGING;
+    if (v !== 'valid' || ringing) return { kind: 'ignored', event: e };
     const previous = this.suspect;
     this.suspect = e;
     return previous && !e.revises ? { kind: 'wrong', event: previous } : null;
@@ -46,7 +58,9 @@ export class TargetJudge {
 /* ---------- Jeu en rythme ---------- */
 
 export interface TimedTarget { time: number; midi: number }
-export interface TimedHit { index: number; /** Écart au temps théorique (s), négatif = en avance. */ delta: number }
+export interface TimedHit { index: number; /** Écart au temps théorique (s), négatif = en avance. */ delta: number; credited: boolean; event: NoteEvent }
+/** Note attendue mais pas obtenue : autre note à sa place, rien, ou son trop douteux pour trancher. */
+export interface TimedMiss { index: number; why: 'substitution' | 'omission' | 'non-evaluable'; heard?: number }
 
 /**
  * Appariement note jouée / note attendue dans une fenêtre temporelle. Pur et déterministe.
@@ -55,10 +69,15 @@ export interface TimedHit { index: number; /** Écart au temps théorique (s), n
 export class TimedMatcher {
   readonly targets: readonly TimedTarget[];
   readonly hits: Array<TimedHit | null>;
-  readonly missed: boolean[];
-  extras = 0;
+  readonly misses: Array<TimedMiss | null>;
+  /** Notes de guitare jouées en trop, sans cible proche. */
+  insertions = 0;
+  /** Sons étrangers ou douteux laissés de côté. */
+  ignored = 0;
   private readonly window: number;
   private readonly latency: number;
+  private readonly instead: Array<number | undefined>;
+  private readonly doubt: boolean[];
 
   /** @param latency aller-retour audio (s) : sortie + entrée, mesuré par calibrage. */
   constructor(targets: readonly TimedTarget[], latency: number, window = 0.2) {
@@ -66,7 +85,9 @@ export class TimedMatcher {
     this.latency = latency;
     this.window = window;
     this.hits = targets.map(() => null);
-    this.missed = targets.map(() => false);
+    this.misses = targets.map(() => null);
+    this.instead = targets.map(() => undefined);
+    this.doubt = targets.map(() => false);
   }
 
   private tolerance(i: number): number {
@@ -74,32 +95,52 @@ export class TimedMatcher {
     const gap = Math.min(t - (this.targets[i - 1]?.time ?? -Infinity), (this.targets[i + 1]?.time ?? Infinity) - t);
     return Math.min(this.window, Math.max(0.09, gap * 0.5));
   }
-
-  note(e: NoteEvent): TimedHit | null {
-    const played = e.onsetTime - this.latency;
-    let best: TimedHit | null = null;
+  /** Cible libre la plus proche dans le temps, parmi celles que `accept` retient. */
+  private nearest(played: number, accept: (i: number) => boolean): { index: number; delta: number } | null {
+    let best: { index: number; delta: number } | null = null;
     for (let i = 0; i < this.targets.length; i++) {
       const delta = played - this.targets[i]!.time;
-      if (this.hits[i] || this.missed[i] || Math.abs(delta) > this.tolerance(i) || this.targets[i]!.midi !== e.midi) continue;
+      if (this.hits[i] || this.misses[i] || Math.abs(delta) > this.tolerance(i) || !accept(i)) continue;
       if (!best || Math.abs(delta) < Math.abs(best.delta)) best = { index: i, delta };
     }
-    if (best) this.hits[best.index] = best;
-    else this.extras++;
     return best;
   }
 
-  /** Marque manquées les notes dont la fenêtre est passée, délai de confirmation compris. */
-  expire(now: number): number[] {
-    const out: number[] = [];
+  note(e: NoteEvent): TimedHit | null {
+    const played = e.onsetTime - this.latency, v = validityOf(e), credited = v === 'valid';
+    if (credited || doubtful(v)) {
+      const best = this.nearest(played, (i) => this.targets[i]!.midi === e.midi);
+      if (best) return (this.hits[best.index] = { ...best, credited, event: e });
+    }
+    const near = this.nearest(played, () => true);
+    if (!credited) {
+      this.ignored++;
+      if (near) this.doubt[near.index] = true;
+    } else if (near && this.instead[near.index] === undefined) this.instead[near.index] = e.midi;
+    else this.insertions++;
+    return null;
+  }
+
+  /**
+   * Classe les notes dont la fenêtre est passée, délai de confirmation compris.
+   * @param masked un son étranger couvre la guitare en ce moment : une absence ne prouve alors rien.
+   */
+  expire(now: number, masked = false): TimedMiss[] {
+    const out: TimedMiss[] = [];
     this.targets.forEach((t, i) => {
-      if (this.hits[i] || this.missed[i] || now - this.latency < t.time + this.tolerance(i) + 0.25) return;
-      this.missed[i] = true;
-      out.push(i);
+      if (this.hits[i] || this.misses[i] || now - this.latency < t.time + this.tolerance(i) + 0.28) return;
+      const heard = this.instead[i];
+      out.push(this.misses[i] = heard !== undefined ? { index: i, why: 'substitution', heard } : { index: i, why: this.doubt[i] || masked ? 'non-evaluable' : 'omission' });
     });
     return out;
   }
 
-  get accuracy(): number { return this.targets.length ? this.hits.filter(Boolean).length / this.targets.length : 0; }
+  get settled(): number { return this.targets.filter((_, i) => this.hits[i] || this.misses[i]).length; }
+  /** Part de notes justes parmi celles que le son permettait de juger. */
+  get accuracy(): number {
+    const right = this.hits.filter((h) => h?.credited).length, wrong = this.misses.filter((m) => m && m.why !== 'non-evaluable').length;
+    return right + wrong ? right / (right + wrong) : 0;
+  }
 }
 
 export interface TimingSummary { count: number; meanMs: number; spreadMs: number }

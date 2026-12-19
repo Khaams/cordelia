@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react';
-import { parseBackup, serialize, shareBackup } from '../data/backup.ts';
+import type { Sensitivity } from '../audio/dsp/validator.ts';
+import { parseBackup, serialize, shareBackup, shareJournal } from '../data/backup.ts';
 import { LESSONS } from '../data/curriculum.ts';
-import { restore, saveSettings, snapshot, useData } from '../data/store.ts';
-import { intervalName, midiAt, noteName, STRINGS, type Notation, type StringNumber } from '../music/theory.ts';
+import { allAttempts } from '../data/journal.ts';
+import { eraseEverything, restore, saveSettings, snapshot, useData } from '../data/store.ts';
+import { STRINGS, type Notation } from '../music/theory.ts';
+import { STAGE_LABEL, stageOf } from '../practice/adaptive.ts';
+import { toCsv } from '../practice/attempts.ts';
 import { minutesPerDay, streak } from '../practice/progress.ts';
 import { Fretboard, type Marker } from '../ui/Fretboard.tsx';
 import { Icon } from '../ui/Icon.tsx';
-
-const percent = (v: number): string => `${Math.round(v * 100)} %`;
+import { describeSkill } from '../ui/skills.ts';
 
 export function Progress({ onDiagnostic }: { onDiagnostic: () => void }) {
   const { sessions, lessons, skills, settings, storageError } = useData();
@@ -21,14 +24,8 @@ export function Progress({ onDiagnostic }: { onDiagnostic: () => void }) {
     const s = skills.get(`pos:${string}:${fret}`);
     return s ? [{ string, fret, tone: 'lit' as const, label: String(Math.round(s.mastery * 100)), strength: 0.3 + 0.7 * s.mastery }] : [];
   }).flat());
-  const weak = [...skills.values()].filter((s) => s.attempts >= 3 && s.mastery < 0.75).sort((a, b) => a.mastery - b.mastery).slice(0, 5);
-  const describe = (id: string): string => {
-    const [kind, a, b] = id.split(':');
-    if (kind === 'pos') return `${noteName(midiAt({ string: Number(a) as StringNumber, fret: Number(b) }), settings.notation)}, corde ${a}, ${Number(b) ? `case ${b}` : 'à vide'}`;
-    if (kind === 'int') return intervalName(Number(a));
-    return `Accord ${a}`;
-  };
-
+  const weak = [...skills.values()].filter((s) => s.attempts + s.helped >= 3 && s.mastery < 0.75).sort((a, b) => a.mastery - b.mastery).slice(0, 5);
+  const solid = [...skills.values()].filter((s) => stageOf(s) === 'consolide').length;
   return (
     <div className="screen">
       <h1>Progrès</h1>
@@ -44,7 +41,7 @@ export function Progress({ onDiagnostic }: { onDiagnostic: () => void }) {
         <h2>Maîtrise du manche</h2>
         {mastery.length ? (
           <>
-            <p className="goal">Chaque nombre est la réussite récente sur cette case, en pour cent.</p>
+            <p className="goal">Réussite récente sans aide sur chaque case, en pour cent. {solid} {solid > 1 ? 'compétences consolidées' : 'compétence consolidée'} sur plusieurs jours.</p>
             <Fretboard frets={8} markers={mastery} label={`Maîtrise : ${mastery.map((m) => `corde ${m.string} case ${m.fret} ${m.label} %`).join(', ')}`} />
           </>
         ) : <p className="goal">Joue une première leçon : les cases travaillées s’allumeront ici.</p>}
@@ -52,7 +49,7 @@ export function Progress({ onDiagnostic }: { onDiagnostic: () => void }) {
       {weak.length > 0 && (
         <section>
           <h2>Points à travailler</h2>
-          <ul className="weak">{weak.map((s) => <li key={s.id}><span>{describe(s.id)}</span><b>{percent(s.mastery)}</b><small>{s.correct} réussites sur {s.attempts}</small></li>)}</ul>
+          <ul className="weak">{weak.map((s) => <li key={s.id}><span>{describeSkill(s.id, settings.notation)}</span><b>{STAGE_LABEL[stageOf(s)]}</b><small>{s.correct} sur {s.attempts} sans aide, {s.helped} avec aide</small></li>)}</ul>
         </section>
       )}
       <Backup />
@@ -60,6 +57,7 @@ export function Progress({ onDiagnostic }: { onDiagnostic: () => void }) {
         <h2>Réglages</h2>
         <label>Nom des notes<select value={settings.notation} onChange={(e) => void saveSettings({ notation: e.target.value as Notation })}><option value="fr">Do ré mi</option><option value="en">C D E</option></select></label>
         <label>La de référence<select value={settings.a4} onChange={(e) => void saveSettings({ a4: Number(e.target.value) })}>{[432, 435, 438, 440, 441, 442, 443, 444].map((v) => <option key={v} value={v}>{v} Hz</option>)}</select></label>
+        <label>Écoute du micro<select value={settings.sensitivity} onChange={(e) => void saveSettings({ sensitivity: e.target.value as Sensitivity })}><option value="souple">Souple, pièce calme</option><option value="equilibre">Équilibrée</option><option value="strict">Stricte, lieu bruyant</option></select></label>
         <label>Objectif quotidien<select value={settings.dailyGoal} onChange={(e) => void saveSettings({ dailyGoal: Number(e.target.value) })}>{[5, 10, 15, 20, 30, 45].map((v) => <option key={v} value={v}>{v} min</option>)}</select></label>
         <label>Garder l’écran allumé<input type="checkbox" checked={settings.wakeLock} onChange={(e) => void saveSettings({ wakeLock: e.target.checked })} /></label>
         <button className="row-button" onClick={onDiagnostic}>
@@ -105,11 +103,22 @@ function Backup() {
   const input = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<{ text: string; ok: boolean } | null>(null);
   const exportNow = async (): Promise<void> => {
-    const now = Date.now(), r = await shareBackup(serialize(snapshot(), now), now);
+    const now = Date.now(), r = await shareBackup(serialize(await snapshot(), now), now);
     if (r === 'cancelled') return;
     // Avant l'écriture en base : un message tardif recouvrirait celui d'un import lancé entre-temps.
     setStatus({ text: r === 'shared' ? 'Sauvegarde transmise.' : 'Sauvegarde téléchargée.', ok: true });
     await saveSettings({ lastBackup: now });
+  };
+  const exportJournal = async (): Promise<void> => {
+    const rows = await allAttempts();
+    if (!rows.length) { setStatus({ text: 'Le journal est vide : joue d’abord un exercice.', ok: false }); return; }
+    const r = await shareJournal(toCsv(rows), Date.now());
+    if (r !== 'cancelled') setStatus({ text: `Journal de ${rows.length} tentatives ${r === 'shared' ? 'transmis' : 'téléchargé'}.`, ok: true });
+  };
+  const erase = async (): Promise<void> => {
+    if (!confirm('Effacer toute la progression, le journal et les compositions de cet appareil ? Cette action est définitive. Exporte d’abord une sauvegarde si tu veux pouvoir revenir en arrière.')) return;
+    await eraseEverything();
+    setStatus({ text: 'Toutes les données de cet appareil sont effacées.', ok: true });
   };
   const importFile = async (file: File): Promise<void> => {
     try {
@@ -131,6 +140,10 @@ function Backup() {
         <button className="primary" onClick={() => void exportNow()}><Icon name="share" /> Exporter</button>
         <button onClick={() => input.current?.click()}>Importer un fichier</button>
         <input ref={input} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = ''; }} />
+      </div>
+      <div className="controls small">
+        <button className="ghost" onClick={() => void exportJournal()}>Journal détaillé (CSV)</button>
+        <button className="ghost" onClick={() => void erase()}>Effacer mes données</button>
       </div>
       {status && <p className={`feedback ${status.ok ? 'good' : 'bad'}`} role="status">{status.text}</p>}
     </section>

@@ -3,24 +3,26 @@ import { engine } from '../audio/engine.ts';
 import { getData, recordAttempt, useData } from '../data/store.ts';
 import { intervalName, midiAt, noteName, ORDINAL, type Position } from '../music/theory.ts';
 import { pickNext } from '../practice/adaptive.ts';
+import { errorKind } from '../practice/attempts.ts';
 import { STRING_COLORS } from '../ui/colors.ts';
 import { Fretboard } from '../ui/Fretboard.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { Hud } from './Hunt.tsx';
-import { intervalSkill, positionSkill, type ActivityProps } from './types.ts';
+import { directionSkill, intervalSkill, memorySkill, positionSkill, type ActivityProps } from './types.ts';
 import { useTarget } from './useTarget.ts';
 
 /** Deux notes jouées, une réponse tactile. Sans micro : peut servir avec un casque, hors de portée de la guitare. */
-export function Ear({ mode, intervals, count, onDone }: ActivityProps & { mode: 'direction' | 'interval'; intervals: number[]; count: number }) {
+export function Ear({ mode, intervals, count, onDone, onProgress, resume, exercise }: ActivityProps & { mode: 'direction' | 'interval'; intervals: number[]; count: number }) {
+  const skillOf = mode === 'direction' ? directionSkill : intervalSkill;
   const make = useCallback((last: number | null) => {
-    const interval = pickNext(intervals, intervalSkill, getData().skills, last, Date.now());
+    const interval = pickNext(intervals, skillOf, getData().skills, last, Date.now());
     const up = mode === 'interval' || Math.random() < 0.5;
     const low = 48 + Math.floor(Math.random() * 12);
     return { interval, up, first: up ? low : low + interval, second: up ? low + interval : low };
-  }, [intervals, mode]);
-  const [q, setQ] = useState(() => ({ index: 0, ...make(null) }));
+  }, [intervals, mode, skillOf]);
+  const [q, setQ] = useState(() => ({ index: Math.min(resume?.done ?? 0, count - 1), ...make(null) }));
   const [answer, setAnswer] = useState<{ given: string; ok: boolean } | null>(null);
-  const correct = useRef(0);
+  const correct = useRef(resume?.correct ?? 0);
   const started = useRef(0);
 
   const play = useCallback(() => {
@@ -44,7 +46,8 @@ export function Ear({ mode, intervals, count, onDone }: ActivityProps & { mode: 
     const ok = id === solution;
     if (ok) correct.current++;
     setAnswer({ given: id, ok });
-    recordAttempt({ skill: intervalSkill(q.interval), ok, ms: performance.now() - started.current });
+    recordAttempt({ activity: 'ear', exercise, skills: [skillOf(q.interval)], evaluated: [skillOf(q.interval)], assistance: 'aucune', result: ok ? 'reussi' : 'echoue', ...(ok ? {} : { error: mode === 'direction' ? 'direction' as const : 'intervalle' as const }), responseMs: performance.now() - started.current, difficulty: mode === 'direction' ? 2 : intervals.length });
+    if (q.index + 1 < count) onProgress?.({ done: q.index + 1, total: count, correct: correct.current, unclear: 0 });
     if (!ok) play();
     setTimeout(() => {
       setAnswer(null);
@@ -67,7 +70,7 @@ export function Ear({ mode, intervals, count, onDone }: ActivityProps & { mode: 
 }
 
 /** L'application joue une courte phrase, l'élève la rejoue sur sa guitare. Réponse jugée au micro. */
-export function Echo({ pool, length, count, onDone }: ActivityProps & { pool: Position[]; length: number; count: number }) {
+export function Echo({ pool, length, count, onDone, onProgress, resume, exercise }: ActivityProps & { pool: Position[]; length: number; count: number }) {
   const { settings } = useData();
   const make = useCallback((): Position[] => {
     const out: Position[] = [];
@@ -79,10 +82,11 @@ export function Echo({ pool, length, count, onDone }: ActivityProps & { pool: Po
     }
     return out;
   }, [pool, length]);
-  const [q, setQ] = useState(() => ({ index: 0, phrase: make(), step: 0, failed: false, turn: 0 }));
+  const [q, setQ] = useState(() => ({ index: Math.min(resume?.done ?? 0, count - 1), phrase: make(), step: 0, failed: false, turn: 0, unclear: false }));
   const [listening, setListening] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const correct = useRef(0);
+  const correct = useRef(resume?.correct ?? 0);
+  const unclear = useRef(resume?.unclear ?? 0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const { phrase, index } = q;
 
@@ -99,23 +103,29 @@ export function Echo({ pool, length, count, onDone }: ActivityProps & { pool: Po
   }, [phrase]);
   useEffect(() => { const id = setTimeout(play, 500); return () => { clearTimeout(id); clearTimeout(timer.current); }; }, [play]);
 
-  const current = phrase[q.step]!;
+  const current = phrase[q.step]!, positions = phrase.map((p) => positionSkill(p.string, p.fret));
   useTarget(listening ? midiAt(current) : null, index * 100 + q.turn * 10 + q.step, {
-    hit: (_, ms) => {
-      recordAttempt({ skill: positionSkill(current.string, current.fret), ok: !q.failed, ms });
-      if (q.step + 1 < phrase.length) { setQ({ ...q, step: q.step + 1 }); return; }
-      if (!q.failed) correct.current++;
+    hit: (e, ms, acoustic, credited) => {
+      const doubt = q.unclear || !credited;
+      if (q.step + 1 < phrase.length) { setQ({ ...q, step: q.step + 1, unclear: doubt }); return; }
+      // La phrase entière est jugée : c'est la mémoire de l'oreille qui est évaluée, pas chaque case du manche.
+      recordAttempt({ activity: 'echo', exercise, skills: [...positions, memorySkill(phrase.length)], evaluated: doubt ? [] : [memorySkill(phrase.length)], assistance: q.failed ? 'indice' : 'aucune', result: doubt ? 'non-evaluable' : 'reussi', responseMs: ms, target: midiAt(current), heard: e.midi, difficulty: phrase.length, acoustic });
+      if (!q.failed) { if (doubt) unclear.current++; else correct.current++; }
+      if (index + 1 < count) onProgress?.({ done: index + 1, total: count, correct: correct.current, unclear: unclear.current });
       setMessage(q.failed ? 'Trouvé' : 'Parfait');
       setListening(false);
       timer.current = setTimeout(() => {
         setMessage(null);
-        if (index + 1 >= count) onDone({ accuracy: correct.current / count, notes: count * length, summary: `${correct.current} phrases sur ${count} rejouées sans faute.` });
-        else setQ({ index: index + 1, phrase: make(), step: 0, failed: false, turn: 0 });
+        if (index + 1 >= count) onDone({ accuracy: correct.current / Math.max(1, count - unclear.current), notes: count * length, summary: `${correct.current} phrases sur ${Math.max(1, count - unclear.current)} rejouées sans faute.`, errors: { insertions: 0, omissions: 0, substitutions: count - unclear.current - correct.current, unclear: unclear.current } });
+        else setQ({ index: index + 1, phrase: make(), step: 0, failed: false, turn: 0, unclear: false });
       }, 900);
     },
-    wrong: (e) => {
+    wrong: (e, ms, acoustic) => {
+      // Sans aide, se tromper de note est une erreur de mémoire ou d'oreille. Phrase affichée, c'est une erreur de jeu sur cette case.
+      const shownNow = q.failed, skill = shownNow ? positionSkill(current.string, current.fret) : memorySkill(phrase.length);
+      recordAttempt({ activity: 'echo', exercise, skills: [...positions, memorySkill(phrase.length)], evaluated: [skill], assistance: shownNow ? 'guide' : 'aucune', result: 'echoue', error: shownNow ? errorKind(midiAt(current), e.midi) : 'memoire', responseMs: ms, target: midiAt(current), heard: e.midi, difficulty: phrase.length, acoustic });
       setMessage(`${noteName(e.midi, settings.notation)} : pas celle-ci. Réécoute.`);
-      setQ({ ...q, failed: true, step: 0, turn: q.turn + 1 });
+      setQ({ ...q, failed: true, step: 0, turn: q.turn + 1, unclear: false });
       timer.current = setTimeout(play, 1100);
       setListening(false);
     },

@@ -133,7 +133,7 @@ function Riffs() {
       if (!t?.length) start.current = e.onsetTime;
       return [...(t ?? []), { t: Math.max(0, e.onsetTime - start.current), midi: e.midi }];
     });
-  }, recording);
+  }, recording, true);
   const play = (notes: Riff['notes']): void => {
     void engine.unlock().then(() => {
       engine.stopSounds();
