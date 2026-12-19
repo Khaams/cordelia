@@ -12,8 +12,8 @@ export interface McLeodOptions {
 
 /**
  * Détecteur monophonique fondé sur la NSDF de McLeod & Wyvill (2005), calculée par FFT.
- * Choisir le premier pic >= peakRatio * max limite les erreurs vers l'octave inférieure ;
- * `resolveOctave` vérifie ensuite l'octave supérieure sur le spectre.
+ * Choisir le premier pic >= peakRatio * max limite les erreurs vers l'octave inférieure ; les sauts
+ * vers un harmonique pendant l'extinction d'une corde sont filtrés plus loin, par `NoteTracker`.
  */
 export class McLeodDetector implements MonophonicDetector {
   readonly windowSize: number;
