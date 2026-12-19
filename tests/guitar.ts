@@ -4,6 +4,8 @@ declare global {
       play: (midi: number, o?: { delay?: number; cents?: number; duration?: number }) => void;
       sequence: (notes: Array<{ midi: number; at: number }>) => void;
       endTrack: () => void;
+      /** Horloge du contexte audio de la guitare, en secondes. */
+      clock: () => number;
       opened: number;
     };
   }
@@ -68,6 +70,7 @@ export function virtualGuitar({ loopbackMs, deny }: { loopbackMs: number; deny: 
   };
   window.guitar = {
     opened: 0,
+    clock: () => ctx?.currentTime ?? 0,
     play: (midi, p = {}) => note(midi, ctx!.currentTime + 0.02 + (p.delay ?? 0), p.cents, p.duration),
     sequence: (notes) => { const t = ctx!.currentTime; notes.forEach((n) => note(n.midi, t + n.at, 0, 0.35)); },
     endTrack: () => { const t = stream!.getAudioTracks()[0]!; t.stop(); t.dispatchEvent(new Event('ended')); },

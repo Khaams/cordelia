@@ -125,19 +125,23 @@ try {
   await plug();
   await tap('Activer le micro', async () => (await text('.tuner')) !== '');
   add('micro ouvert et trames reçues', true);
-  for (const [midi, cents, name] of [[40, -18, 'Mi2'], [45, 0, 'La2'], [50, 8, 'Ré3'], [64, 12, 'Mi4']] as const) {
+  // Lecture depuis la page toutes les 50 ms : par le pilote, chaque regard coûte parfois plus d'une seconde.
+  const SAMPLE = `const q = (c) => document.querySelector(c)?.innerText ?? ''; clearInterval(window.__t);
+    const s = window.__s = { t0: performance.now(), a0: window.guitar.clock(), last: performance.now(), gap: 0, n: 0, reads: [], seen: {} };
+    window.__t = setInterval(() => { const now = performance.now(), note = q('.tuner-note'), c = /([-+]?\\d+) cents/.exec(q('.tuner-detail'));
+      s.gap = Math.max(s.gap, now - s.last); s.last = now; s.n++; s.seen[note] = (s.seen[note] ?? 0) + 1;
+      if (c && note === arguments[0]) s.reads.push(Number(c[1])); }, 50);`;
+  for (const [midi, cents, name] of [[40, -18, 'Mi2'], [45, 0, 'La2'], [50, 8, 'Ré3'], [64, 12, 'Mi4'], [55, -6, 'Sol3'], [59, 15, 'Si3'], [50, 8, 'Ré3'], [64, 12, 'Mi4']] as const) {
+    await js(SAMPLE, name);
     await play(midi, { cents, duration: 3 });
-    const reads: number[] = [], names = new Set<string>();
-    for (const end = Date.now() + 2800; Date.now() < end; await wait(100)) {
-      const c = /([-+]?\d+) cents/.exec(await text('.tuner-detail'))?.[1], n = await text('.tuner-note');
-      if (c !== undefined && n === name) reads.push(Number(c));
-      if (n) names.add(n);
-    }
-    reads.sort((a, b) => a - b);
-    const median = reads[reads.length >> 1] ?? NaN;
-    add(`accordeur : ${name} à ${cents} cents`, Math.abs(median - cents) <= 3, `médiane ${median} sur ${reads.length} lectures, de ${reads[0]} à ${reads.at(-1)} ; notes affichées ${[...names].join(' ')}`);
     if (midi === 50) await shot('3-accordeur');
-    await wait(3200);
+    await wait(3400);
+    const m = await js<{ reads: number[]; n: number; gap: number; seen: Record<string, number>; wall: number; audio: number }>(
+      'clearInterval(window.__t); const s = window.__s; return { ...s, wall: performance.now() - s.t0, audio: (window.guitar.clock() - s.a0) * 1000 }');
+    const sorted = [...m.reads].sort((a, b) => a - b), median = sorted[sorted.length >> 1] ?? NaN;
+    add(`accordeur : ${name} à ${cents} cents`, Math.abs(median - cents) <= 3,
+      `médiane ${median}, ${m.reads.length} lectures sur ${m.n} ; affiché ${JSON.stringify(m.seen)} ; plus long gel ${Math.round(m.gap)} ms ; audio avancé de ${Math.round(m.audio)} ms en ${Math.round(m.wall)} ms`);
+    await wait(700);
   }
 
   // Exercice complet : la consigne est lue à l'écran, la note est jouée, l'exercice avance.
