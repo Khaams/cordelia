@@ -83,9 +83,15 @@ try {
   add('site local servi', site, url);
   add('safaridriver prêt', driver);
   if (!site || !driver) throw new Error('démarrage impossible');
-  const created = await wd<{ sessionId: string; capabilities: Record<string, unknown> }>('POST', '/session', {
+  const open = () => wd<{ sessionId: string; capabilities: Record<string, unknown> }>('POST', '/session', {
     capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceType': 'iPad', 'webkit:alwaysAllowAutoplay': true, ...(process.env.IPAD_UDID ? { 'safari:deviceUDID': process.env.IPAD_UDID } : {}) } },
   });
+  let created = await open().catch(() => null);
+  for (let n = 2; !created && n <= 8; n++) { // Safari met du temps à s'ouvrir juste après l'allumage
+    await wait(20_000);
+    created = await open().catch((e: Error) => { console.log(`ouverture ${n} : ${e.message.slice(0, 110)}`); return null; });
+  }
+  if (!created) throw new Error('Safari ne s’ouvre pas');
   session = created.sessionId;
   add('session Safari sur simulateur', true, JSON.stringify(created.capabilities));
   await wd('POST', `/session/${session}/timeouts`, { script: 20_000, pageLoad: 60_000 });
