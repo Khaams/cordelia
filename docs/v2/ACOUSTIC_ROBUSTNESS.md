@@ -58,3 +58,9 @@ Quatre types de scènes : `jeu` (solos), `exercice` (notes isolées), `vif` (not
 Justification : C1 à C4 demandent une gêne au moins dix fois plus faible qu'en V1, soit au plus une fausse note toutes les 12 à 30 secondes. C5, C6 et C11 disent qu'un gain contre le bruit ne vaut rien s'il fait perdre la guitare.
 
 Règle : le test est lancé **une seule fois** pour la variante retenue. Un critère manqué est publié comme tel et n'entraîne aucun réglage sur les données de test.
+
+Résultat : **11 critères tenus sur 12**, la musique d'ambiance (C4) est manquée. Détail dans [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md).
+
+## Validation sur iPad
+
+Aucune mesure n'a été faite sur un iPad physique. Voir [IPAD_VALIDATION.md](IPAD_VALIDATION.md).
