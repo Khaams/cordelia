@@ -3,13 +3,13 @@ import { ACTIVITY_MODEL } from './activity-model.ts';
 import type { AcousticObservation, AnalysisEvent, FrameAnalysis, NoteEvent, ObservationValidator, PitchFrame, Validity } from './types.ts';
 
 /** Deux seuils sur le score « corde pincée » : au-dessus de `accept`, la note compte ; sous `reject`, ce n'est pas une guitare. */
-export interface Thresholds { accept: number; reject: number }
+export interface Thresholds { accept: number; reject: number; /** Exigence quand un son étranger domine déjà. */ noisy?: number }
 export type Sensitivity = 'souple' | 'equilibre' | 'strict';
 /** Réglés sur le jeu de réglage uniquement (docs/v2/ACOUSTIC_ROBUSTNESS.md). */
 export const THRESHOLDS: Record<Sensitivity, Thresholds> = {
-  souple: { accept: 0.4, reject: 0.1 },
-  equilibre: { accept: 0.6, reject: 0.2 },
-  strict: { accept: 0.9, reject: 0.4 },
+  souple: { accept: 0.4, noisy: 0.8, reject: 0.1 },
+  equilibre: { accept: 0.6, noisy: 0.9, reject: 0.2 },
+  strict: { accept: 0.9, noisy: 0.97, reject: 0.4 },
 };
 /** Au-dessus, un son étranger est considéré présent. */
 export const FOREIGN = 0.5;
@@ -36,14 +36,22 @@ export function origin(x: Float32Array, model: ActivityModel = ACTIVITY_MODEL): 
   return { guitar: g / sum, voice: v / sum, other: o / sum };
 }
 
+/**
+ * @param foreign présence d'un son étranger juste avant cette note.
+ * Dans le calme, rien ne suggère une voix : un timbre inhabituel est mis en doute, jamais écarté.
+ * Le doute fait avancer l'exercice sans rien créditer ; l'écarter bloquerait quelqu'un qui joue juste.
+ */
 export function judge(guitar: number, foreign: number, t: Thresholds): Validity {
-  if (guitar >= t.accept) return 'valid';
-  if (guitar < t.reject) return 'non-instrumental';
-  return foreign >= FOREIGN ? 'contaminated' : 'uncertain';
+  const noisy = foreign >= FOREIGN;
+  if (guitar >= (noisy ? t.noisy ?? t.accept : t.accept)) return 'valid';
+  if (noisy && guitar < t.reject) return 'non-instrumental';
+  return noisy ? 'contaminated' : 'uncertain';
 }
 
 /** Trames d'attente en cas de doute (~70 ms au plus), et rythme des relectures. */
 const HOLD = 6, REREAD = 3;
+/** Le soupçon monte à chaque son étranger (il en faut deux ou trois) et baisse à chaque note de guitare nette. */
+const GROWTH = 0.4, RELIEF = 0.7;
 const logit = (p: number): number => Math.log((p + 1e-6) / (1 - p + 1e-6));
 const sigmoid = (z: number): number => 1 / (1 + Math.exp(-z));
 
@@ -60,6 +68,8 @@ export class GuitarValidator implements ObservationValidator {
   private readonly hold: number;
   private thresholds: Thresholds;
   /** Présence récente d'une voix ou d'un autre son étranger, de 0 à 1 : monte à chaque note rejetée, s'oublie en quelques secondes. */
+  /** La dernière note conclue a-t-elle été écartée ? */
+  private dropped = false;
   private voice = 0;
   private other = 0;
   private last = 0;
@@ -101,6 +111,7 @@ export class GuitarValidator implements ObservationValidator {
         if (e.revises) e.revises = false; else out.push(this.conclude(w, frame));
         this.waiting = null;
       } else if (!e.revises) this.features.noted(frame.time);
+      else if (this.dropped) e.revises = false; // la lecture corrigée avait été écartée : personne ne l'a vue
       const fresh = { e, age: 0, evidence: [] as number[], origin: { guitar: 0, voice: 0, other: 0 } };
       this.read(fresh, analysis);
       const p = this.mean(fresh);
@@ -117,11 +128,14 @@ export class GuitarValidator implements ObservationValidator {
   private mean(w: NonNullable<GuitarValidator['waiting']>): number { return sigmoid(w.evidence.reduce((a, b) => a + b, 0) / w.evidence.length); }
 
   private conclude(w: NonNullable<GuitarValidator['waiting']>, frame: PitchFrame): NoteEvent {
-    const { e, origin: from } = w, guitar = this.mean(w);
+    const { e, origin: from } = w, guitar = this.mean(w), before = Math.max(this.voice, this.other);
     if (guitar < 0.5) {
       const parasite = from.voice + from.other + 1e-9;
-      this.voice += 0.5 * (1 - guitar) * (from.voice / parasite) * (1 - this.voice);
-      this.other += 0.5 * (1 - guitar) * (from.other / parasite) * (1 - this.other);
+      this.voice += GROWTH * (1 - guitar) * (from.voice / parasite) * (1 - this.voice);
+      this.other += GROWTH * (1 - guitar) * (from.other / parasite) * (1 - this.other);
+    } else if (guitar >= 0.9) {
+      this.voice *= RELIEF;
+      this.other *= RELIEF;
     }
     e.confirmedTime = frame.time;
     e.observation = {
@@ -132,8 +146,9 @@ export class GuitarValidator implements ObservationValidator {
       guitarConfidence: guitar,
       speechConfidence: this.voice,
       estimatedSnrDb: e.db - frame.gateDb,
-      validity: judge(guitar, Math.max(this.voice, this.other), this.thresholds),
+      validity: judge(guitar, before, this.thresholds),
     } satisfies AcousticObservation;
+    this.dropped = e.observation!.validity === 'non-instrumental';
     return e;
   }
 }

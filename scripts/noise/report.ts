@@ -18,8 +18,8 @@ export function metrics(rs: readonly Row[]): Metrics {
 
 export function report(rows: readonly Row[], title: string): string {
   const out = [title, ''];
-  for (const kind of ['exercice', 'jeu'] as const) {
-    out.push(`${kind === 'exercice' ? 'EXERCICE (notes isolées)' : 'JEU (solos continus)'}   précision  rappel     F1  abstent.  insert/min  subst%${kind === 'exercice' ? '  réussites  reproches/note' : ''}  latence p50/p95`);
+  for (const kind of ['exercice', 'vif', 'jeu'] as const) {
+    out.push(`${{ exercice: 'EXERCICE (notes isolées)', vif: 'VIF (notes détachées)   ', jeu: 'JEU (solos continus)' }[kind]}   précision  rappel     F1  abstent.  insert/min  subst%${kind === 'exercice' ? '  réussites  reproches/note' : ''}  latence p50/p95`);
     const line = (label: string, rs: Row[]): void => {
       if (!rs.length) return;
       const m = metrics(rs);
@@ -39,13 +39,13 @@ export function report(rows: readonly Row[], title: string): string {
 
 /** Une ligne par variante : ce qui compte pour l'élève, guitare seule, guitare + parasites, parasites seuls. */
 export function compare(all: Record<string, Row[]>): string {
-  const out = ['                 GUITARE SEULE (exercice)        + VOIX PROCHE SNR 10          + CONVERSATION SNR 10        VOIX SEULE         CONVERS. SEULE    MUSIQUE SEULE',
-    '                 réuss. reproch. abst.  p50/p95  réuss. reproch. abst. F1      réuss. reproch. abst. F1     notes/mn crédits   notes/mn crédits  notes/mn crédits'];
+  const out = ['                 VIF     GUITARE SEULE (exercice)        + VOIX PROCHE SNR 10          + CONVERSATION SNR 10        VOIX SEULE         CONVERS. SEULE    MUSIQUE SEULE',
+    '                 réuss.  réuss. reproch. abst.  p50/p95  réuss. reproch. abst. F1      réuss. reproch. abst. F1     notes/mn crédits   notes/mn crédits  notes/mn crédits'];
   for (const [name, rows] of Object.entries(all)) {
     const ex = (p: string, snr: number): Metrics => metrics(rows.filter((r) => r.kind === 'exercice' && r.parasite === p && (p === 'aucun' || r.snr === snr)));
     const only = (p: string): string => { const rs = rows.filter((r) => r.kind === 'seul' && r.parasite === p), m = sum(rs, (r) => r.minutes); return `${(sum(rs, (r) => r.accepted) / m).toFixed(1).padStart(6)} ${(sum(rs, (r) => r.hits) / m).toFixed(2).padStart(7)} `; };
-    const c = ex('aucun', 0), v = ex('voix', 10), k = ex('conversation', 10), f = (m: Metrics): string => `${pct(m.hitRate, 1)}  ${m.wrongPerNote.toFixed(2)}  ${pct(m.abstention, 1)}`;
-    out.push(`${name.padEnd(14)} ${f(c)}  ${`${c.p50}/${c.p95}`.padStart(8)}   ${f(v)} ${pct(v.f1, 1)}   ${f(k)} ${pct(k.f1, 1)}    ${only('voix')}   ${only('conversation')}   ${only('musique')}`);
+    const c = ex('aucun', 0), brisk = metrics(rows.filter((r) => r.kind === 'vif' && r.parasite === 'aucun')), v = ex('voix', 10), k = ex('conversation', 10), f = (m: Metrics): string => `${pct(m.hitRate, 1)}  ${m.wrongPerNote.toFixed(2)}  ${pct(m.abstention, 1)}`;
+    out.push(`${name.padEnd(15)} ${pct(brisk.hitRate, 1)}  ${f(c)}  ${`${c.p50}/${c.p95}`.padStart(8)}   ${f(v)} ${pct(v.f1, 1)}   ${f(k)} ${pct(k.f1, 1)}    ${only('voix')}   ${only('conversation')}   ${only('musique')}`);
   }
   return out.join('\n');
 }

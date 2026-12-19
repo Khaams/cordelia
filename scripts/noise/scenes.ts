@@ -22,8 +22,8 @@ export const NOMINAL_DB = -28;
 
 export interface Truth { s: number; end: number; midi: number; /** Note jouée seule : la seule qu'un détecteur monophonique doit entendre. */ alone: boolean }
 export interface SceneSpec {
-  /** `jeu` : solo continu. `exercice` : notes isolées séparées de silences. `seul` : parasite sans guitare. */
-  kind: 'jeu' | 'exercice' | 'seul';
+  /** `jeu` : solo continu. `exercice` : notes isolées séparées de silences. `vif` : notes courtes et détachées, au rythme de syllabes. `seul` : parasite sans guitare. */
+  kind: 'jeu' | 'exercice' | 'vif' | 'seul';
   split: Split;
   source: string;
   parasite: Parasite | null;
@@ -134,7 +134,7 @@ function guitar(spec: SceneSpec): { audio: Float32Array; truth: Truth[] } {
     return { audio, truth: truthOf(JSON.parse(readFileSync(join(SOLO, `${spec.source}.json`), 'utf8')) as Raw[], audio.length / RATE - 0.3) };
   }
   // Exercice : des notes réelles découpées dans d'autres solos, séparées par 0,6 à 2,4 s, comme un élève qui cherche.
-  const random = rng(`exercice ${spec.source}`);
+  const brisk = spec.kind === 'vif', random = rng(`${spec.kind} ${spec.source}`);
   const [player, part] = spec.source.split('-') as [string, string];
   const files = solos(player).filter((_, i) => i % 6 !== 0 && i % 2 === Number(part));
   const clips: Array<{ file: string; a: number; b: number; s: number; midi: number }> = [];
@@ -148,15 +148,15 @@ function guitar(spec: SceneSpec): { audio: Float32Array; truth: Truth[] } {
   }
   const parts: Array<{ at: number; x: Float32Array }> = [], truth: Truth[] = [];
   let t = 1;
-  for (let k = 0; k < 24 && clips.length; k++) {
+  for (let k = 0; k < (brisk ? 48 : 24) && clips.length; k++) {
     const c = clips.splice(Math.floor(random() * clips.length), 1)[0]!;
-    const x = load(join(SOLO, c.file)).slice(Math.round(c.a * RATE), Math.round(c.b * RATE));
-    const fadeIn = 0.01 * RATE, fadeOut = 0.04 * RATE;
+    const x = load(join(SOLO, c.file)).slice(Math.round(c.a * RATE), Math.round((brisk ? Math.min(c.b, c.s + 0.14 + 0.4 * random()) : c.b) * RATE));
+    const fadeIn = 0.01 * RATE, fadeOut = (brisk ? 0.03 + 0.1 * random() : 0.04) * RATE;
     for (let i = 0; i < fadeIn; i++) x[i]! *= i / fadeIn;
     for (let i = 0; i < fadeOut && i < x.length; i++) x[x.length - 1 - i]! *= i / fadeOut;
     parts.push({ at: Math.round(t * RATE), x });
-    truth.push({ s: t + (c.s - c.a), end: t + (c.b - c.a), midi: c.midi, alone: true });
-    t += x.length / RATE + 0.6 + 1.8 * random();
+    truth.push({ s: t + (c.s - c.a), end: t + x.length / RATE, midi: c.midi, alone: true });
+    t += x.length / RATE + (brisk ? 0.03 + 0.35 * random() : 0.6 + 1.8 * random());
   }
   const audio = new Float32Array(Math.ceil(t * RATE));
   for (const p of parts) audio.set(p.x, p.at);
@@ -217,7 +217,7 @@ export function trainingSpecs(): Array<SceneSpec & { fold: number }> {
   PLAYERS.dev.forEach((player, fold) => {
     const random = rng(`apprentissage ${player}`);
     const bases: Array<Pick<SceneSpec, 'kind' | 'source'>> = solos(player).filter((_, i) => i % 6 !== 0).map((f) => ({ kind: 'jeu', source: f.replace('.json', '') }));
-    for (let k = 0; k < 8; k++) bases.push({ kind: 'exercice', source: `${player}-${k % 2}-a${k}` });
+    for (let k = 0; k < 8; k++) bases.push({ kind: 'exercice', source: `${player}-${k % 2}-a${k}` }, { kind: 'vif', source: `${player}-${k % 2}-v${k}` });
     // Une version d'origine et une version transposée, plutôt vers le grave : les solos contiennent peu de basses.
     for (const b of bases.flatMap((x) => [{ ...x, shift: 0 }, { ...x, shift: Math.round(-8 + 11 * random()) }])) {
       const base = { ...b, split, room: random() < 0.5, group: player, fold, timbre: random() < 0.75 ? `${b.source} ${b.shift}` : undefined };
@@ -243,7 +243,7 @@ export function specs(split: Split): SceneSpec[] {
   const out: SceneSpec[] = [], bases: SceneSpec[] = [];
   for (const p of PLAYERS[split]) {
     solos(p).filter((_, i) => i % 6 === 0).forEach((f, i) => bases.push({ kind: 'jeu', split, source: f.replace('.json', ''), parasite: null, snr: Infinity, room: i % 2 === 1, group: p }));
-    for (const part of [0, 1]) bases.push({ kind: 'exercice', split, source: `${p}-${part}`, parasite: null, snr: Infinity, room: part === 1, group: p });
+    for (const part of [0, 1]) for (const kind of ['exercice', 'vif'] as const) bases.push({ kind, split, source: `${p}-${part}`, parasite: null, snr: Infinity, room: part === 1, group: p });
   }
   out.push(...bases);
   for (const b of bases) for (const k of PARASITES) for (const snr of SNRS) out.push({ ...b, parasite: k, snr });

@@ -19,6 +19,7 @@ export const VARIANTS: Record<string, () => ObservationValidator> = {
   'A-regles': chain({ score: (x) => { const g = rules(x); return { guitar: g, voice: 1 - g, other: 0 }; } }),
   'B-mesures': () => { const m = model(); return chain({ score: (x) => origin(x, m) })(); },
   'C-hybride': chain(),
+  'C-sans-contexte': chain({ thresholds: { accept: 0.6, reject: 0.2 } }),
   'C-immediat': chain({ hold: 0 }),
   'C-souple': chain({ thresholds: THRESHOLDS.souple }),
   'C-strict': chain({ thresholds: THRESHOLDS.strict }),

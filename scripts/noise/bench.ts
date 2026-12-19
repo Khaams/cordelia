@@ -64,7 +64,7 @@ function assess(spec: Scene, events: NoteEvent[], cpuMs: number, frames: number)
   const judge = new TargetJudge(), random = rng(`cible ${spec.source}`);
   let hits = 0, wrongs = 0, asked = 0;
   const pending = events.filter(ok);
-  if (spec.kind === 'exercice') {
+  if ((spec.kind === 'exercice' || spec.kind === 'vif')) {
     scene.truth.forEach((t, i) => {
       asked++;
       // L'annotation retarde parfois de 60 ms et plus sur l'attaque captée par le micro.
