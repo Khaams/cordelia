@@ -40,6 +40,9 @@ jobs:
             console.log(d[runtimes[0]].find((x) => /iPad/.test(x.name)).udid);')
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" | tail -1
+          echo "IPAD_UDID=$id" >> "$GITHUB_ENV"
+          xcrun simctl openurl "$id" about:blank || true # premier lancement de Safari, hors chronomètre
+          sleep 60
       - run: node tests/ipad/simulator.ts
       - uses: actions/upload-artifact@v7
         if: always()

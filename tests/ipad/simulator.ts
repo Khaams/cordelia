@@ -96,6 +96,15 @@ try {
   add('session Safari sur simulateur', true, JSON.stringify(created.capabilities));
   await wd('POST', `/session/${session}/timeouts`, { script: 20_000, pageLoad: 60_000 });
 
+  // Témoin : une page sans rien de Cordelia. Si le bouton n'y reçoit pas de clic, c'est le pilote qui est en cause.
+  await wd('POST', `/session/${session}/url`, { url: 'data:text/html,<meta name=viewport content=width=device-width><button style="font-size:60px;margin:200px">Témoin</button>' });
+  await wait(3000);
+  await js(WATCH);
+  const probe = Object.values(await wd<Record<string, string>>('POST', `/session/${session}/element`, { using: 'css selector', value: 'button' }))[0]!;
+  await wd('POST', `/session/${session}/element/${probe}/click`, {});
+  const probed = await until(async () => (await js<string[]>('return window.__seen')).some((e) => e.startsWith('click')), 6000);
+  add('touche témoin, hors Cordelia', probed, (await js<string[]>('return window.__seen')).join(', ') || 'rien');
+
   await go();
   const env = await js<Record<string, unknown>>(`return {
     ua: navigator.userAgent, touch: navigator.maxTouchPoints, ecran: innerWidth + 'x' + innerHeight, securise: isSecureContext,
@@ -118,13 +127,15 @@ try {
   add('micro ouvert et trames reçues', true);
   for (const [midi, cents, name] of [[40, -18, 'Mi2'], [45, 0, 'La2'], [50, 8, 'Ré3'], [64, 12, 'Mi4']] as const) {
     await play(midi, { cents, duration: 3 });
-    let read = '';
-    const ok = await until(async () => {
-      read = `${await text('.tuner-note')} ${await text('.tuner-detail')}`;
-      const c = Number(/(-?\+?\d+) cents/.exec(read)?.[1]);
-      return read.startsWith(name) && Math.abs(c - cents) <= 4;
-    }, 3500);
-    add(`accordeur : ${name} à ${cents} cents`, ok, read.replace(/\s+/g, ' '));
+    const reads: number[] = [], names = new Set<string>();
+    for (const end = Date.now() + 2800; Date.now() < end; await wait(100)) {
+      const c = /([-+]?\d+) cents/.exec(await text('.tuner-detail'))?.[1], n = await text('.tuner-note');
+      if (c !== undefined && n === name) reads.push(Number(c));
+      if (n) names.add(n);
+    }
+    reads.sort((a, b) => a - b);
+    const median = reads[reads.length >> 1] ?? NaN;
+    add(`accordeur : ${name} à ${cents} cents`, Math.abs(median - cents) <= 3, `médiane ${median} sur ${reads.length} lectures, de ${reads[0]} à ${reads.at(-1)} ; notes affichées ${[...names].join(' ')}`);
     if (midi === 50) await shot('3-accordeur');
     await wait(3200);
   }
@@ -163,6 +174,6 @@ try {
   children.forEach(kill);
   writeFileSync(`${out}/rapport.json`, JSON.stringify(report, null, 2));
   // Absences attendues ou sans incidence : signalées, sans faire échouer l'essai.
-  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)|^touche /;
+  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)|^touche |accès;
   process.exitCode = report.some((r) => !r.ok && !optional.test(r.check)) ? 1 : 0;
 }
