@@ -7,8 +7,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { promptToMidi, virtualGuitar } from '../guitar.ts';
 
 const out = process.argv[2] ?? 'test-results/ipad';
-const site = process.env.SITE_PATH ?? 'cordelia';
-const url = process.env.CORDELIA_URL ?? `http://localhost:4173/${site}/`;
+const path = process.env.SITE_PATH ?? 'cordelia';
+const url = process.env.CORDELIA_URL ?? `http://localhost:4173/${path}/`;
 const DRIVER = 'http://localhost:4444';
 mkdirSync(out, { recursive: true });
 
@@ -48,15 +48,21 @@ const play = (midi: number, o: object): Promise<unknown> => js('window.guitar.pl
 const children: ChildProcess[] = [];
 const run = (cmd: string, args: string[]): ChildProcess => {
   const c = spawn(cmd, args, { stdio: 'inherit', detached: true });
+  c.on('error', (e) => add(`lancement de ${cmd}`, false, e.message));
+  c.on('exit', (code) => { if (code) console.log(`${cmd} s'est arrêté, code ${code}`); });
   children.push(c);
   return c;
 };
 const kill = (c: ChildProcess): void => { try { process.kill(-c.pid!); } catch { /* déjà arrêté */ } };
 
 try {
-  const server = process.env.CORDELIA_URL ? null : run('npx', ['vite', 'preview', '--port', '4173', '--strictPort']);
+  const server = process.env.CORDELIA_URL ? null : run('node', ['node_modules/vite/bin/vite.js', 'preview', '--port', '4173', '--strictPort']);
   run('safaridriver', ['-p', '4444']);
-  if (!await until(async () => (await fetch(`${DRIVER}/status`)).ok && (await fetch(url)).ok, 30_000)) throw new Error('safaridriver ou le site ne répond pas');
+  const answers = (u: string): Promise<boolean> => until(async () => (await fetch(u, { signal: AbortSignal.timeout(3000) })).ok, 30_000);
+  const [site, driver] = await Promise.all([answers(url), answers(`${DRIVER}/status`)]);
+  add('site local servi', site, url);
+  add('safaridriver prêt', driver);
+  if (!site || !driver) throw new Error('démarrage impossible');
   const created = await wd<{ sessionId: string; capabilities: Record<string, unknown> }>('POST', '/session', {
     capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'iOS', 'safari:useSimulator': true, 'safari:deviceType': 'iPad' } },
   });

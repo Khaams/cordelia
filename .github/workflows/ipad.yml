@@ -1,0 +1,46 @@
+name: Safari sur simulateur d'iPad
+
+# Séparé de la publication : un simulateur capricieux ne doit pas bloquer le site.
+on:
+  push:
+    branches: [main]
+    paths: [src/**, public/**, index.html, vite.config.ts, tests/guitar.ts, tests/ipad/**, .github/workflows/ipad.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SITE_PATH: ${{ github.event.repository.name }}
+
+jobs:
+  ipad:
+    name: Safari sur simulateur d'iPad
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - name: Démarrer un iPad
+        run: |
+          sudo safaridriver --enable
+          xcrun simctl list devices available | grep -i ipad | tail -12
+          id=$(xcrun simctl list devices available -j | node -e '
+            const d = JSON.parse(require("fs").readFileSync(0, "utf8")).devices;
+            const v = (k) => k.match(/iOS-(\d+)-(\d+)/)?.slice(1).map(Number) ?? [0, 0];
+            const runtimes = Object.keys(d).filter((k) => /iOS/.test(k) && d[k].some((x) => /iPad/.test(x.name))).sort((a, b) => v(b)[0] - v(a)[0] || v(b)[1] - v(a)[1]);
+            console.log(d[runtimes[0]].find((x) => /iPad/.test(x.name)).udid);')
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" | tail -1
+          echo "IPAD_UDID=$id" >> "$GITHUB_ENV"
+      - run: node tests/ipad/simulator.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: ipad-simulateur, path: test-results/ipad, retention-days: 30 }
