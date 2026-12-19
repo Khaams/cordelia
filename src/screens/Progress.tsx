@@ -107,8 +107,9 @@ function Backup() {
   const exportNow = async (): Promise<void> => {
     const now = Date.now(), r = await shareBackup(serialize(snapshot(), now), now);
     if (r === 'cancelled') return;
-    await saveSettings({ lastBackup: now });
+    // Avant l'écriture en base : un message tardif recouvrirait celui d'un import lancé entre-temps.
     setStatus({ text: r === 'shared' ? 'Sauvegarde transmise.' : 'Sauvegarde téléchargée.', ok: true });
+    await saveSettings({ lastBackup: now });
   };
   const importFile = async (file: File): Promise<void> => {
     try {
