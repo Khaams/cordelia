@@ -58,7 +58,7 @@ const kill = (c: ChildProcess): void => { try { process.kill(-c.pid!); } catch {
 try {
   const server = process.env.CORDELIA_URL ? null : run('node', ['node_modules/vite/bin/vite.js', 'preview', '--port', '4173', '--strictPort']);
   run('safaridriver', ['-p', '4444']);
-  const answers = (u: string): Promise<boolean> => until(async () => (await fetch(u, { signal: AbortSignal.timeout(3000) })).ok, 30_000);
+  const answers = (u: string): Promise<boolean> => until(async () => (await fetch(u, { signal: AbortSignal.timeout(10_000) })).ok, 180_000);
   const [site, driver] = await Promise.all([answers(url), answers(`${DRIVER}/status`)]);
   add('site local servi', site, url);
   add('safaridriver prêt', driver);

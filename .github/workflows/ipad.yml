@@ -39,7 +39,13 @@ jobs:
             console.log(d[runtimes[0]].find((x) => /iPad/.test(x.name)).udid);')
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" | tail -1
-          echo "IPAD_UDID=$id" >> "$GITHUB_ENV"
+      - name: Attendre que la machine se calme
+        # Le premier allumage d'un simulateur sature le processeur : l'audio en temps réel y serait faussé.
+        run: |
+          for i in $(seq 1 40); do
+            load=$(sysctl -n vm.loadavg | awk '{print int($2)}'); echo "charge $load"
+            [ "$load" -lt 5 ] && break; sleep 10
+          done
       - run: node tests/ipad/simulator.ts
       - uses: actions/upload-artifact@v7
         if: always()
