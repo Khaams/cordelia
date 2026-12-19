@@ -1,7 +1,7 @@
 import { OnsetDetector } from './onset.ts';
 import { freqToMidi, McLeodDetector } from './pitch.ts';
 import { NoteTracker, type TrackerOptions } from './tracker.ts';
-import type { AnalysisEvent, MonophonicDetector, PitchFrame, PolyphonicAnalyzer, PolyphonicFrame } from './types.ts';
+import type { AnalysisEvent, MonophonicDetector, ObservationValidator, PitchFrame, PolyphonicAnalyzer, PolyphonicFrame } from './types.ts';
 
 export type AnalysisMode = 'play' | 'tuner';
 
@@ -13,6 +13,8 @@ export interface PipelineOptions {
   detector?: MonophonicDetector;
   tracker?: TrackerOptions;
   polyphonic?: PolyphonicAnalyzer;
+  /** Décide ce que vaut chaque note entendue. Sans elle, tout son périodique passe pour de la guitare. */
+  validator?: ObservationValidator;
   onFrame?: (frame: PitchFrame) => void;
   onEvent?: (event: AnalysisEvent) => void;
   onPolyphonic?: (frame: PolyphonicFrame) => void;
@@ -68,7 +70,7 @@ export class AnalysisPipeline {
     this.tracker = new NoteTracker(o.tracker);
     this.hp = new Biquad('hp', 60, o.sampleRate);
     this.lp = new Biquad('lp', 5000, o.sampleRate);
-    this.buffer = new Float32Array(Math.max(this.windowSize, o.polyphonic?.windowSize ?? 0, this.onsets.windowSize) + this.hop);
+    this.buffer = new Float32Array(Math.max(this.windowSize, o.polyphonic?.windowSize ?? 0, this.onsets.windowSize, o.validator ? 4096 * scale : 0) + this.hop);
   }
 
   reset(): void {
@@ -82,6 +84,7 @@ export class AnalysisPipeline {
     this.floorDb = -60;
     this.lastOnset = -1;
     this.o.polyphonic?.reset();
+    this.o.validator?.reset();
   }
 
   /** @param startTime instant du premier échantillon du bloc (s, horloge AudioContext). */
@@ -128,7 +131,8 @@ export class AnalysisPipeline {
       midi: freq > 0 ? freqToMidi(freq) : 0,
       onset: onsetTime !== undefined,
     };
-    const events = this.tracker.push(frame, onsetTime);
+    const found = this.tracker.push(frame, onsetTime);
+    const events = this.o.validator?.push(frame, { window: buffer, strength, magnitude: this.onsets.magnitude, binHz: this.sampleRate / this.onsets.windowSize }, found) ?? found;
     this.o.onFrame?.(frame);
     if (this.o.onEvent) for (const e of events) this.o.onEvent(e);
     const poly = this.o.polyphonic;

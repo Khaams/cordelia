@@ -36,6 +36,9 @@ export class OnsetDetector {
     this.historyLength = Math.round((0.35 * sampleRate) / hop);
   }
 
+  /** Spectre d'amplitude de la dernière trame. */
+  get magnitude(): Float32Array { return this.prev; }
+
   reset(): void {
     this.primed = false;
     this.history.length = 0;
