@@ -1,9 +1,10 @@
 # Validé, et à essayer sur un iPad
 
-Trois niveaux de preuve, du plus faible au plus fort :
+Quatre niveaux de preuve, du plus faible au plus fort :
 
 - **PC** : Chromium ou WebKit de Playwright sous Windows, détection mesurée dans Node.
 - **WebKit Apple** : WebKit de Playwright sous macOS 26, avec Web Audio, lancé par GitHub à chaque envoi. Le site n'est publié que si ces tests passent.
+- **Simulateur** : Safari 26.5 sur un iPad Pro 13 pouces simulé par Xcode, lancé par GitHub quand le code change.
 - **iPad** : un appareil physique. **Rien n'a encore été essayé à ce niveau.**
 
 Le WebKit de Playwright pour Windows est compilé sans Web Audio : les tests audio y sont ignorés, et non réussis.
@@ -31,6 +32,23 @@ mais ni la capsule, ni la pièce, ni le haut-parleur ne sont testés.
 
 Les suites Chromium et WebKit passent aussi sur le site publié, en HTTPS.
 
+## Sur simulateur d'iPad, dans Safari 26.5
+
+Essai du 19 décembre 2026 ([script](../tests/ipad/simulator.ts)), avec la guitare virtuelle.
+
+| Point | Résultat |
+|---|---|
+| Fonctions nécessaires présentes : AudioWorklet, micro, `audioSession`, écran allumé, stockage persistant, service worker, partage de fichiers | Oui |
+| Chaîne audio complète, du flux micro à l'affichage | Oui |
+| Accordeur | Mi2, La2, Ré3 et Mi4 justes à 1 cent près (médianes ; une seule lecture pour Mi2) |
+| Chasse aux notes | 12 notes sur 12 |
+| Rechargement, serveur éteint | Oui, police et styles compris |
+| Affichage en portrait | Vérifié sur captures |
+| **Toucher des boutons** | **Non concluant.** Le pilote de Safari n'envoie pas la fin du toucher ; une page témoin sans rien de Cordelia montre le même défaut. Les boutons y sont donc actionnés par script |
+| **Démarrage du son par un geste** | **Non testé** : l'essai autorise la lecture automatique |
+
+Le toucher est vérifié séparément, avec de vrais événements tactiles, dans WebKit sous macOS et dans Chromium.
+
 ## À essayer sur l'iPad
 
 Compte une vingtaine de minutes, guitare en main. **Progrès → Diagnostic** affiche les mesures et permet de les copier.
@@ -39,18 +57,19 @@ Compte une vingtaine de minutes, guitare en main. **Progrès → Diagnostic** af
 |---|---|---|
 | 1 | Installer par Partager → Sur l'écran d'accueil, puis ouvrir l'icône | Plein écran, sans barre de Safari |
 | 2 | Couper le réseau, fermer puis rouvrir l'application | Tout s'ouvre et le son fonctionne |
-| 3 | Accorder les six cordes ; comparer à un autre accordeur | Même note, écart de 2 ou 3 cents au plus |
-| 4 | Jouer mi grave à vide, dix fois, à un mètre | Mi2 à chaque fois, jamais mi3 |
-| 5 | Lancer le calibrage, trois fois | Trois valeurs proches, à 15 ms près |
-| 6 | Jouer « Ode à la joie » en tempo | Les notes jouées sur le temps ne sont pas comptées en retard |
-| 7 | Recevoir un appel ou appeler Siri pendant un exercice | L'exercice propose de reprendre, puis entend de nouveau |
-| 8 | Verrouiller l'iPad 30 secondes, puis revenir | Même résultat |
-| 9 | Laisser l'iPad sur son support pendant un long morceau | L'écran reste allumé |
-| 10 | Écouter le métronome, micro ouvert puis fermé | Volume suffisant, sans grésillement |
-| 11 | Passer en mode silencieux | Noter si le métronome s'entend encore |
-| 12 | Brancher un casque Bluetooth | Noter le retard ; refaire le calibrage en filaire ou sur haut-parleur |
-| 13 | Exporter une sauvegarde, puis l'importer | Le fichier s'enregistre dans Fichiers et la progression revient |
-| 14 | Lire les consignes à 1,5 m, en portrait et en paysage | Notes et cases lisibles |
+| 3 | Toucher **Activer le micro** et accepter | L'accordeur s'affiche en une ou deux secondes, dès la première touche |
+| 4 | Accorder les six cordes ; comparer à un autre accordeur | Même note, écart de 2 ou 3 cents au plus |
+| 5 | Jouer mi grave à vide, dix fois, à un mètre | Mi2 à chaque fois, jamais mi3 |
+| 6 | Lancer le calibrage, trois fois | Trois valeurs proches, à 15 ms près |
+| 7 | Jouer « Ode à la joie » en tempo | Les notes jouées sur le temps ne sont pas comptées en retard |
+| 8 | Recevoir un appel ou appeler Siri pendant un exercice | L'exercice propose de reprendre, puis entend de nouveau |
+| 9 | Verrouiller l'iPad 30 secondes, puis revenir | Même résultat |
+| 10 | Laisser l'iPad sur son support pendant un long morceau | L'écran reste allumé |
+| 11 | Écouter le métronome, micro ouvert puis fermé | Volume suffisant, sans grésillement |
+| 12 | Passer en mode silencieux | Noter si le métronome s'entend encore |
+| 13 | Brancher un casque Bluetooth | Noter le retard ; refaire le calibrage en filaire ou sur haut-parleur |
+| 14 | Exporter une sauvegarde, puis l'importer | Le fichier s'enregistre dans Fichiers et la progression revient |
+| 15 | Lire les consignes à 1,5 m, en portrait et en paysage | Notes et cases lisibles |
 
 Pour signaler un problème : copier le diagnostic et ouvrir une « issue » sur le dépôt. Il contient la version du navigateur
 et les mesures audio, mais aucun son.
