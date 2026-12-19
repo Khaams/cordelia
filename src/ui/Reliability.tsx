@@ -33,7 +33,7 @@ export function Reliability() {
       {state === 'voix' ? 'Voix à côté : ignorée' : 'Bruit à côté : ignoré'}
       {advice && !dismissed && (
         <span className="reliability-advice">
-          <span>Le bruit dure. Rien ne t’est compté faux. Rapproche l’iPad de la guitare, ou rejoue une note non reconnue.</span>
+          <span>Le bruit dure, les sons douteux ne comptent pas. Rapproche l’iPad de la guitare.</span>
           {settings.sensitivity !== 'strict' && <button onClick={() => { void saveSettings({ sensitivity: 'strict' }); setDismissed(true); }}>Écoute stricte</button>}
           <button onClick={() => setDismissed(true)}>Fermer</button>
         </span>
