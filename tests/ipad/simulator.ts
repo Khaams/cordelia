@@ -174,6 +174,6 @@ try {
   children.forEach(kill);
   writeFileSync(`${out}/rapport.json`, JSON.stringify(report, null, 2));
   // Absences attendues ou sans incidence : signalées, sans faire échouer l'essai.
-  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)|^touche |accès;
+  const optional = /environnement : (audioSession|wakeLock|persist|partageFichiers)|^touche /;
   process.exitCode = report.some((r) => !r.ok && !optional.test(r.check)) ? 1 : 0;
 }
