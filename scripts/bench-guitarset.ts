@@ -7,10 +7,13 @@ import { join } from 'node:path';
 import { AnalysisPipeline, type AnalysisMode } from '../src/audio/dsp/pipeline.ts';
 import { McLeodDetector } from '../src/audio/dsp/pitch.ts';
 import type { NoteEvent, PitchFrame } from '../src/audio/dsp/types.ts';
+import { GuitarValidator } from '../src/audio/dsp/validator.ts';
 import { readAudio } from './audio-io.ts';
 
 const split = process.argv[2] ?? 'dev';
 const mode = (process.argv[3] ?? 'play') as AnalysisMode;
+/** VALIDATION=1 : ne garde que les notes validées comme guitare (chaîne complète de la V2). */
+const validated = process.env.VALIDATION === '1';
 const gain = 10 ** (Number(process.argv[4] ?? 0) / 20);
 const ratio = Number(process.env.RATIO ?? 0) || undefined;
 const dir = '.data/guitarset/solo';
@@ -29,10 +32,10 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith('.json') && players
   const clip = gain === 1 ? data : data.map((v) => v * gain);
   const events: NoteEvent[] = [], fr: PitchFrame[] = [];
   const p = new AnalysisPipeline({
-    sampleRate: sr, mode,
+    sampleRate: sr, mode, validator: validated ? new GuitarValidator(sr) : undefined,
     tracker: process.env.TRACKER ? JSON.parse(process.env.TRACKER) : undefined,
     detector: ratio ? new McLeodDetector({ sampleRate: sr, windowSize: 2048, peakRatio: ratio }) : undefined,
-    onFrame: (f) => fr.push(f), onEvent: (e) => { if (e.type === 'note') events.push(e); },
+    onFrame: (f) => fr.push(f), onEvent: (e) => { if (e.type === 'note' && (e.observation?.validity ?? 'valid') === 'valid') events.push(e); },
   });
   const t = performance.now();
   for (let i = 0; i < clip.length; i += 128) p.push(clip.subarray(i, i + 128), i / sr);
@@ -89,7 +92,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith('.json') && players
 }
 const q = (a: number[], p: number): number => [...a].sort((x, y) => x - y)[Math.floor(a.length * p)] ?? NaN;
 const pct = (a: number, b: number): string => `${((100 * a) / b).toFixed(2)} %`;
-console.log(`GuitarSet ${split}, mode ${mode}, gain ${process.argv[4] ?? 0} dB : ${n} notes isolées, ${(secs / 60).toFixed(0)} min
+console.log(`GuitarSet ${split}${validated ? ' avec validation' : ''}, mode ${mode}, gain ${process.argv[4] ?? 0} dB : ${n} notes isolées, ${(secs / 60).toFixed(0)} min
   notes justes ${pct(hit, n)} | octave ${pct(oct, n)} | demi-ton ${pct(semi, n)} | autre ${pct(other, n)} | manquées ${pct(miss, n)}
   dont notes >= 250 ms (n=${slow}) : justes ${pct(slowHit, slow)} | octave ${pct(slowOct, slow)} | manquées ${pct(slowMiss, slow)}
   fausse note juste avant la bonne ${pct(spurious, n)} (dont octave ${pct(spuriousOct, n)})

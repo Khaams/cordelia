@@ -4,11 +4,14 @@ import { join } from 'node:path';
 import { AnalysisPipeline, type AnalysisMode } from '../src/audio/dsp/pipeline.ts';
 import { McLeodDetector } from '../src/audio/dsp/pitch.ts';
 import type { AnalysisEvent, PitchFrame } from '../src/audio/dsp/types.ts';
+import { GuitarValidator } from '../src/audio/dsp/validator.ts';
 import { decimate2, readAudio } from './audio-io.ts';
 
 const dir = process.argv[2] ?? '.data/iowa';
 const mode = (process.argv[3] ?? 'play') as AnalysisMode;
 const gain = 10 ** (Number(process.argv[4] ?? 0) / 20);
+/** VALIDATION=1 : ne garde que les notes validées comme guitare (chaîne complète de la V2). */
+const validated = process.env.VALIDATION === '1';
 const ratio = Number(process.env.RATIO ?? 0) || undefined;
 const verbose = process.argv.includes('-v');
 if (!existsSync(dir)) throw new Error(`${dir} introuvable (voir docs/TESTS-AUDIO.md)`);
@@ -67,7 +70,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith('.mono.aif')).sort(
     const from = Math.max(0, a - Math.round(0.25 * sr));
     const clip = data.subarray(from, Math.min(b, a + 4 * sr)).map((v) => v * gain);
     const ev: AnalysisEvent[] = [], fr: PitchFrame[] = [];
-    const p = new AnalysisPipeline({ sampleRate: sr, mode, detector: ratio ? new McLeodDetector({ sampleRate: sr, windowSize: mode === 'tuner' ? 4096 : 2048, peakRatio: ratio }) : undefined, onFrame: (f) => fr.push(f), onEvent: (e) => ev.push(e) });
+    const p = new AnalysisPipeline({ sampleRate: sr, mode, validator: validated ? new GuitarValidator(sr) : undefined, detector: ratio ? new McLeodDetector({ sampleRate: sr, windowSize: mode === 'tuner' ? 4096 : 2048, peakRatio: ratio }) : undefined, onFrame: (f) => fr.push(f), onEvent: (e) => { if (e.type !== 'note' || (e.observation?.validity ?? 'valid') === 'valid') ev.push(e); } });
     p.push(clip, 0);
     const t0 = (a - from) / sr;
     notes++;
@@ -99,7 +102,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith('.mono.aif')).sort(
 }
 const q = (a: number[], p: number): number => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))] ?? NaN;
 const pct = (n: number, d: number): string => `${((100 * n) / d).toFixed(2)} %`;
-console.log(`Iowa, mode ${mode}, gain ${process.argv[4] ?? 0} dB : ${notes} notes (${skipped} fichiers ignorés)
+console.log(`Iowa${validated ? ' avec validation' : ''}, mode ${mode}, gain ${process.argv[4] ?? 0} dB : ${notes} notes (${skipped} fichiers ignorés)
   première note juste ${pct(right, notes)} | octave ${octave} | autre ${wrong} | manquée ${missed} | fausses notes ensuite ${extra}
   trames justes (0,1 à 2,5 s) ${pct(good, frames)} | octave ${pct(octFrames, frames)} | sans estimation ${pct(noEst, frames)} (n=${frames})
   latence attaque->note confirmée : médiane ${(1000 * q(latency, 0.5)).toFixed(0)} ms, p95 ${(1000 * q(latency, 0.95)).toFixed(0)} ms
