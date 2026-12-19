@@ -40,7 +40,7 @@ Essai du 19 décembre 2026 ([script](../tests/ipad/simulator.ts)), avec la guita
 |---|---|
 | Fonctions nécessaires présentes : AudioWorklet, micro, `audioSession`, écran allumé, stockage persistant, service worker, partage de fichiers | Oui |
 | Chaîne audio complète, du flux micro à l'affichage | Oui |
-| Accordeur | Mi2, La2, Ré3 et Mi4 justes à 1 cent près (médianes ; une seule lecture pour Mi2) |
+| Accordeur, lu dans la page toutes les 50 ms | 8 notes sur 8, médiane à 1 cent près, aucune autre note affichée |
 | Chasse aux notes | 12 notes sur 12 |
 | Rechargement, serveur éteint | Oui, police et styles compris |
 | Affichage en portrait | Vérifié sur captures |
