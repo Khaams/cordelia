@@ -85,7 +85,8 @@ export function virtualGuitar({ loopbackMs, deny }: { loopbackMs: number; deny: 
     },
     endTrack: () => { const t = stream!.getAudioTracks()[0]!; t.stop(); t.dispatchEvent(new Event('ended')); },
   };
-  navigator.mediaDevices.getUserMedia = async () => {
+  // Sur le prototype : WebKit peut libérer l'objet `navigator.mediaDevices` et perdre une fonction posée dessus.
+  MediaDevices.prototype.getUserMedia = async () => {
     if (deny) throw new DOMException('refus', 'NotAllowedError');
     window.guitar.opened++;
     if (tapped) return (stream = tapped.stream);

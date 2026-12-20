@@ -6,7 +6,7 @@ const SCREENS = ['parcours', 'jeux', 'accordeur', 'studio', 'progres'];
 const SIZES = [
   { name: 'iPad 11 pouces paysage', width: 1180, height: 820 }, { name: 'iPad 11 pouces portrait', width: 820, height: 1180 },
   { name: 'iPad mini portrait', width: 744, height: 1133 }, { name: 'iPad Pro 13 pouces paysage', width: 1376, height: 1032 },
-  { name: 'iPad 9 paysage dans Safari', width: 1080, height: 700 }, { name: 'Split View étroit', width: 375, height: 820 },
+  { name: 'iPad 9 paysage dans Safari', width: 1080, height: 700 }, { name: 'Split View étroit', width: 375, height: 820 }, { name: 'Split View, marge de sécurité', width: 340, height: 820 },
 ];
 
 for (const size of SIZES) {

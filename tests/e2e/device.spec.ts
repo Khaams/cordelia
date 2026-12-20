@@ -21,8 +21,8 @@ test.use({ permissions: ['microphone'], launchOptions: { args: ['--use-fake-ui-f
 test('micro du navigateur : la grave désaccordé de -20 cents, aucun traitement de voix', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'périphérique factice propre à Chromium');
   await page.addInitScript(() => {
-    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = async (c) => { const s = await original(c); (window as unknown as { track: MediaStreamTrack }).track = s.getAudioTracks()[0]!; return s; };
+    const original = MediaDevices.prototype.getUserMedia.bind(navigator.mediaDevices);
+    MediaDevices.prototype.getUserMedia = async (c) => { const s = await original(c); (window as unknown as { track: MediaStreamTrack }).track = s.getAudioTracks()[0]!; return s; };
   });
   await enter(page, 'accordeur');
   await page.getByRole('button', { name: 'Activer le micro' }).click();
