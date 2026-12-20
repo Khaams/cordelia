@@ -279,7 +279,7 @@ main { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior:
 .weak small { text-align: right; }
 .backup .controls { justify-content: flex-start; }
 .backup .feedback { text-align: left; font-size: 21px; }
-.settings select { min-width: 0; text-overflow: ellipsis; } /* ne déborde pas en Split View */
+.settings select { flex: none; max-width: 62%; text-overflow: ellipsis; } /* le plus long ne déborde pas en Split View */
 .settings label, .row-button { display: flex; justify-content: space-between; align-items: center; gap: 20px; width: 100%; min-height: 76px; padding: 10px 22px; border-radius: var(--r); background: var(--panel); text-align: left; font-weight: 550; }
 .row-button small { display: block; }
 .diagnostic { flex: 1; overflow-y: auto; display: grid; gap: 34px; align-content: start; width: min(940px, 100%); margin: 0 auto; padding: 20px 26px 50px; }
