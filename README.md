@@ -8,7 +8,7 @@ Elle écoute la guitare par le micro, s'installe sur l'écran d'accueil et fonct
 Aucun compte, aucun abonnement, aucun serveur. Le son est analysé sur l'appareil ; il n'est ni enregistré ni envoyé.
 Une règle de sécurité du navigateur (CSP `connect-src 'self'`) interdit à la page de contacter un autre site.
 
-**Version 2 en préparation** sur la branche `v2` : résistance à la voix et au bruit, mesures plus honnêtes, journal local, reprise des exercices. Voir [docs/v2](docs/v2/CHANGELOG.md).
+**Version 2, alpha** : résistance à la voix et au bruit, mesures plus honnêtes, journal local, reprise des exercices. Mesurée sur ordinateur, [pas encore sur un iPad physique](docs/v2/IPAD_VALIDATION.md). Voir les [nouveautés et limites](docs/v2/CHANGELOG.md).
 
 ## Installer sur l'iPad
 

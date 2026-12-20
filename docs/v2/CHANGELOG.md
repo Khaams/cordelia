@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 2.0.0-alpha.1, phase A (branche `v2`, non publiée)
+## 2.0.0-alpha.1, phase A (20 décembre 2026)
 
 ### Ajouté
 - Reconnaissance de l'origine des sons : guitare, voix ou autre. Une voix seule crée 0,6 fausse note par minute au lieu de 105, et n'a validé aucun exercice sur les données de test.
